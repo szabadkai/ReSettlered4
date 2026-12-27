@@ -111,8 +111,6 @@ typedef enum {
     T_PATCH_SHARP_SCALING_HINT,
     T_PATCH_S3_NATIONS,
     T_PATCH_S3_NATIONS_HINT,
-    T_PATCH_S3_ROMANS,
-    T_PATCH_S3_ROMANS_HINT,
     T_PATCH_SPEED_BUTTON,
     T_PATCH_SPEED_BUTTON_HINT,
     T_HUD_SPEED,            /* %s: the factor, "1", "1.5" or "2" */

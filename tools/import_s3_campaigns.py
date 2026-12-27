@@ -313,7 +313,7 @@ def parse_s3_briefing(raw_text: str, lang: int = 0) -> tuple[str, str, str]:
 # S3 -> S4 Conversion Tables (100% Verified)
 # ---------------------------------------------------------------------------
 # S3 race (0=Rom, 1=Egy, 2=Asi, 3=Ama) -> S4 Chunk 2 LOBBY race ID (0, 6, 7, 8)
-S3_TO_S4_LOBBY_RACE = {0: 0, 1: 6, 2: 7, 3: 8}
+S3_TO_S4_LOBBY_RACE = {0: 9, 1: 6, 2: 7, 3: 8}
 
 # S3 Building (1..56) -> S4 Building (1..82)
 S3_TO_S4_BLDG = {

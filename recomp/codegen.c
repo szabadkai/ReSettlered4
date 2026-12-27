@@ -535,15 +535,15 @@ static uint32_t reloc_s3_addr(uint32_t ins_addr, uint32_t a)
     if (ins_addr >= 0x00600000u)
         return a;
     if (a >= 0x0068cfb0u && a < 0x006e2e60u)
-        return 0x05000000u + (a - 0x0068cfb0u); /* CBuildingInfo[8][83] */
+        return 0x05000000u + (a - 0x0068cfb0u); /* CBuildingInfo[9][83] */
     if (a == 0x006e3128u && ins_addr == 0x00420ae4u)
-        return 0x050002c8u + 8u * 0x112f0u;     /* CBuildingInfoMgr::Clear end (8 races) */
+        return 0x050002c8u + 9u * 0x112f0u;     /* CBuildingInfoMgr::Clear end (9 races) */
     if (a >= 0x0072e148u && a < 0x00731c00u)
-        return 0x05100000u + (a - 0x0072e148u); /* CSettlerInfo[8][70] */
+        return 0x05100000u + (a - 0x0072e148u); /* CSettlerInfo[9][70] */
     if (a >= 0x00731d7cu && a < 0x00731d90u)
-        return 0x05118000u + (a - 0x00731d7cu); /* CSettlerInfoMgr race factor[8] */
+        return 0x05118000u + (a - 0x00731d7cu); /* CSettlerInfoMgr race factor[9] */
     if (a >= 0x007320c8u && a < 0x00732b90u)
-        return 0x05110000u + (a - 0x007320c8u); /* CVehicleInfo[8][6] */
+        return 0x05110000u + (a - 0x007320c8u); /* CVehicleInfo[9][6] */
     return a;
 }
 

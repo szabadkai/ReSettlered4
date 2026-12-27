@@ -550,7 +550,38 @@ def generate_lobby_helmets(out_dir):
     am.disc(15, 11, 1.8, (232, 48, 72), (140, 96, 20)); am.put_rgb(14, 10, (255, 180, 190))
     _outline_and_rim(am)
 
-    helms = [("lobby_egypt", eg), ("lobby_asian", as_h), ("lobby_amazon", am)]
+    # 4. Settlers III Roman Imperial Galea with wide crimson crest & bold "III" (30x24)
+    s3r = Canvas(30, 24, 0, 0)
+    # Wide sweeping crimson Centurion transverse crest plume (y=1..8)
+    for y in range(1, 9):
+        half = 10.5 - abs(y - 4.0) * 0.65
+        for x in range(int(15 - half), int(15 + half) + 1):
+            if y == 1 and abs(x - 15) > 7:
+                continue
+            col = (248, 78, 56) if (y <= 4 and x < 16) else (204, 34, 28) if y <= 6 else (126, 18, 16)
+            s3r.put_rgb(x, y, col)
+    # Golden crest holder bar (y=8)
+    for x in range(8, 23):
+        s3r.put_rgb(x, 8, (255, 228, 102) if x < 16 else (206, 148, 34))
+    # Warm bronze-gold Imperial Galea dome & neck/cheek guards (y=9..21)
+    for y in range(9, 22):
+        half = 8.5 if y < 15 else 9.0 - (y - 15) * 0.35
+        for x in range(int(15 - half), int(15 + half) + 1):
+            if 13 <= y <= 21 and abs(x - 15) <= 5:
+                s3r.put_rgb(x, y, (26, 18, 16)); continue
+            col = (252, 222, 112) if (x < 13 and y < 15) else (212, 154, 42) if x < 18 else (128, 82, 20)
+            s3r.put_rgb(x, y, col)
+    # Bold bright golden "III" numeral across the visor opening (x=11..19, y=14..20)
+    GOLD_NUM = (255, 242, 148)
+    for x in range(10, 21):
+        s3r.put_rgb(x, 14, GOLD_NUM)
+        s3r.put_rgb(x, 20, GOLD_NUM)
+    for y in range(15, 20):
+        for x in (11, 12, 15, 18, 19):
+            s3r.put_rgb(x, y, GOLD_NUM if x in (11, 15, 18) else (228, 178, 52))
+    _outline_and_rim(s3r)
+
+    helms = [("lobby_egypt", eg), ("lobby_asian", as_h), ("lobby_amazon", am), ("lobby_s3roman", s3r)]
     for nm, cv in helms:
         cv.save_raw(f"{out_dir}/{nm}.raw")
     return helms
@@ -662,10 +693,10 @@ def main():
                                     for k in range(3): buf[di + k] = (rgba[si + k] * a + buf[di + k] * inv) >> 8
     s3_dat.write_png(f"{SHEET_OUT}/custom_specialists.png", sw, sh, buf)
 
-    lw, lh = 12 * 144, 160
+    items = [(n, c, 4) for n, c in helms] + [(n, c, 3) for n, c in icons]
+    lw, lh = len(items) * 144, 160
     lbuf = bytearray(lw * lh * 4)
     for i in range(0, len(lbuf), 4): lbuf[i:i + 4] = bytes([40, 44, 48, 255])
-    items = [(n, c, 4) for n, c in helms] + [(n, c, 3) for n, c in icons]
     for idx, (nm, cv, sc) in enumerate(items):
         rgba = cv.to_rgba()
         x0 = idx * 144 + (144 - cv.w * sc) // 2

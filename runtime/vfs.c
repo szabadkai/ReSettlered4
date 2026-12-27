@@ -41,9 +41,10 @@ void vfs_set_s3_roman_gfx(bool on)
 }
 
 /* Redirect vanilla HUD GFX files (Gfx/9.*, Gfx/39.*, Gfx/29.*) to S3 nation
- * HUD sprite sets, temporarily redirect Gfx/35.* -> Gfx/veh_amazon.* ONLY
- * while CGfxManager loads slot 35, and redirect Roman GFX sets (Gfx/10.*, 20.*,
- * 30.*, and 9.* when local player is Roman) to Settlers III Romans during S3 campaigns. */
+ * HUD sprite sets (Egypt=5, Asian=6, Amazon=7, S3 Roman=8), temporarily redirect
+ * Gfx/35.* -> Gfx/veh_amazon.* ONLY while CGfxManager loads slot 35, and
+ * temporarily redirect Gfx/18.*, Gfx/28.*, Gfx/36.*, Gfx/37.* to Settlers III
+ * Roman building/settler/vehicle sprite sets ONLY while loading those slots. */
 static bool rewrite_hud_rel(const char *rel, char *out, size_t n)
 {
     if (!mod_dir[0])
@@ -53,27 +54,26 @@ static bool rewrite_hud_rel(const char *rel, char *out, size_t n)
         return len > 0 && (size_t)len < n;
     }
     if (s3_roman_gfx) {
-        if (strncasecmp(rel, "gfx/10.", 7) == 0) {
+        if (strncasecmp(rel, "gfx/18.", 7) == 0) {
             int len = snprintf(out, n, "Gfx/bldg_s3roman.%s", rel + 7);
             return len > 0 && (size_t)len < n;
         }
-        if (strncasecmp(rel, "gfx/20.", 7) == 0) {
+        if (strncasecmp(rel, "gfx/28.", 7) == 0) {
             int len = snprintf(out, n, "Gfx/sett_s3roman.%s", rel + 7);
             return len > 0 && (size_t)len < n;
         }
-        if (strncasecmp(rel, "gfx/30.", 7) == 0) {
+        if (strncasecmp(rel, "gfx/36.", 7) == 0 || strncasecmp(rel, "gfx/37.", 7) == 0) {
             int len = snprintf(out, n, "Gfx/veh_s3roman.%s", rel + 7);
             return len > 0 && (size_t)len < n;
         }
-        if (hud_race == 0 && strncasecmp(rel, "gfx/9.", 6) == 0) {
-            int len = snprintf(out, n, "Gfx/hud_s3roman.%s", rel + 6);
-            return len > 0 && (size_t)len < n;
-        }
     }
-    if (hud_race < 5 || hud_race > 7)
+    if (hud_race < 5 || hud_race > 8)
         return false;
-    const char *prefix = hud_race == 5 ? "gfx/9." : hud_race == 6 ? "gfx/39." : "gfx/29.";
-    const char *target = hud_race == 5 ? "Gfx/hud_egypt." : hud_race == 6 ? "Gfx/hud_asian." : "Gfx/hud_amazon.";
+    const char *prefix = (hud_race == 5 || hud_race == 8) ? "gfx/9."
+                       : hud_race == 6 ? "gfx/39." : "gfx/29.";
+    const char *target = hud_race == 5 ? "Gfx/hud_egypt."
+                       : hud_race == 6 ? "Gfx/hud_asian."
+                       : hud_race == 7 ? "Gfx/hud_amazon." : "Gfx/hud_s3roman.";
     size_t plen = strlen(prefix);
     if (strncasecmp(rel, prefix, plen) != 0)
         return false;

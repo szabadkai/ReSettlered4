@@ -140,12 +140,9 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_SHARP_SCALING_HINT] = "Oltre il 100 %, ogni pixel dell'interfaccia cresce allo "
         "stesso modo, sfumato solo dove due pixel si toccano. Se disattivato, alcune righe "
         "e colonne si raddoppiano e altre no.",
-    [T_PATCH_S3_NATIONS] = "Popoli di Settlers III (Egizi, Asiatici, Amazzoni)",
-    [T_PATCH_S3_NATIONS_HINT] = "Aggiunge Egizi, Asiatici e Amazzoni da The Settlers III "
-        "con unità speciali, icone e musica dalla cartella s3_mod.",
-    [T_PATCH_S3_ROMANS] = "Romani di Settlers III ovunque",
-    [T_PATCH_S3_ROMANS_HINT] = "Usa edifici, coloni, navi, icone e musica dei Romani di The "
-        "Settlers III anche nelle partite libere. Disattivo, valgono solo nelle campagne S3.",
+    [T_PATCH_S3_NATIONS] = "Popoli di Settlers III (Egizi, Asiatici, Amazzoni, Romani S3)",
+    [T_PATCH_S3_NATIONS_HINT] = "Aggiunge Egizi, Asiatici, Amazzoni e Romani di The Settlers III "
+        "con unità speciali, icone, campagne e musica dalla cartella s3_mod.",
     [T_PATCH_SPEED_BUTTON] = "Pulsante velocità",
     [T_PATCH_SPEED_BUTTON_HINT] = "Un pulsante in alto a destra sulla mappa, solo in partita. "
         "Un tocco passa tra le velocità 1x, 1,5x e 2x (l'1, il 2 e il 3 del tastierino numerico); "

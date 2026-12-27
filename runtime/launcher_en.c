@@ -138,12 +138,9 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_SHARP_SCALING_HINT] = "Above 100 %, every pixel of the interface grows by the "
         "same amount, softened only where two pixels meet. Off, some rows and columns "
         "are doubled and others are not.",
-    [T_PATCH_S3_NATIONS] = "Settlers III Nations (Egyptians, Asians, Amazons)",
-    [T_PATCH_S3_NATIONS_HINT] = "Adds the Egyptians, Asians and Amazons from The Settlers III "
-        "with custom specialist units, HUD icons and soundtrack from the s3_mod overlay.",
-    [T_PATCH_S3_ROMANS] = "Settlers III Romans everywhere",
-    [T_PATCH_S3_ROMANS_HINT] = "Uses the Settlers III Roman buildings, settlers, ships, HUD icons "
-        "and soundtrack in skirmish and vanilla games too. Off, they appear in S3 campaigns only.",
+    [T_PATCH_S3_NATIONS] = "Settlers III Nations (Egyptians, Asians, Amazons, S3 Romans)",
+    [T_PATCH_S3_NATIONS_HINT] = "Adds the Egyptians, Asians, Amazons and Settlers III Romans "
+        "from The Settlers III with custom specialists, HUD icons, campaigns and music from s3_mod.",
     [T_PATCH_SPEED_BUTTON] = "Speed button",
     [T_PATCH_SPEED_BUTTON_HINT] = "A button at the top right of the map, in a game only. A tap "
         "steps through the game speeds 1x, 1.5x and 2x (the number pad's 1, 2 and 3); holding it "

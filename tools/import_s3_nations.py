@@ -5,7 +5,7 @@ Generates the entire `s3_mod/` overlay directory (leaving `orig/` 100% untouched
   - Buildings:  Gfx/15.* (Egyptians), Gfx/16.* (Asians), Gfx/17.* (Amazons)
   - Settlers:   Gfx/25.* (Egyptians), Gfx/26.* (Asians), Gfx/27.* (Amazons)
   - Vehicles:   Gfx/33.* (Egyptians), Gfx/38.* (Asians), Gfx/35.* (Amazons)
-  - Lobby GFX:  Gfx/0.*  (appends 334=Egypt, 335=Asian, 336=Amazon 30x24 helmets)
+  - Lobby GFX:  Gfx/0.*  (appends 334=Egypt, 335=Asian, 336=Amazon, 337=S3 Roman 30x24 helmets)
   - HUD GFX:    Gfx/hud_egyptian.*, Gfx/hud_asian.*, Gfx/hud_amazon.*
   - Music:      Snd/s3_{egypt,asian,amazon}_01..03.mp3
   - Config/XML: GameData/{buildingInfo,SettlerValues,jobInfo,VehicleInfo}.xml,
@@ -787,14 +787,17 @@ def compile_vehicles(slot_id, nation, base_sprite_id, out_name=None, ref_slot=34
 
 # ---------------- 4. Patch Lobby 0.* and In-Game HUD Sets ----------------
 def patch_lobby_and_huds(only_nations=None):
-    # A. Append 334 (Egypt), 335 (Asian), 336 (Amazon) 30x24 helmets to 0.*
+    # A. Append 334 (Egypt), 335 (Asian), 336 (Amazon), 337 (S3 Roman) 30x24 helmets to 0.*
     if only_nations is None:
+        if not os.path.exists(f"{RAW_SPEC}/lobby_s3roman.raw"):
+            subprocess.check_call([sys.executable, f"{BASE}/tools/gen_specialists.py"])
         mf0 = f"{SCRATCH}/patch_0.mf"
         with open(mf0, "w") as f:
             f.write(f"PATCH_GUI {S4_ORIG}/Gfx/0.gfx {S4_UNP}/Gfx/0 {MOD}/Gfx/0\n")
             f.write(f"APPEND_RAW {RAW_SPEC}/lobby_egypt.raw\n")
             f.write(f"APPEND_RAW {RAW_SPEC}/lobby_asian.raw\n")
             f.write(f"APPEND_RAW {RAW_SPEC}/lobby_amazon.raw\n")
+            f.write(f"APPEND_RAW {RAW_SPEC}/lobby_s3roman.raw\n")
             f.write("ENDPATCH\n")
         subprocess.check_call([ENC, "patch_gui", mf0])
 
@@ -1004,12 +1007,13 @@ def generate_configs_and_xmls():
     b_eg = adjust_building_costs(b_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1), "egypt")
     b_as = adjust_building_costs(b_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1), "asian")
     b_am = adjust_building_costs(b_may.replace("RACE_MAYA", "RACE_AMAZON", 1), "amazon")
-    bi_out = bi.replace("</buildinglist>", f"\n{b_eg}\n{b_as}\n{b_am}\n</buildinglist>")
+    b_s3r = b_rom.replace("RACE_ROMAN", "RACE_S3ROMAN", 1)
+    bi_out = bi.replace("</buildinglist>", f"\n{b_eg}\n{b_as}\n{b_am}\n{b_s3r}\n</buildinglist>")
     open(f"{MOD}/GameData/buildingInfo.xml", "w", encoding="latin1").write(bi_out)
 
     # 2. GameData/SettlerValues.xml
     sv = open(f"{S4_UNP}/GameData/SettlerValues.xml", "r", encoding="latin1").read()
-    # RACE_ROMAN has full base defaults (which engine copies to all races 1..7),
+    # RACE_ROMAN has full base defaults (which engine copies to all races 1..8),
     # while RACE_TROJAN / RACE_MAYA have specialist overrides.
     s_rom = extract_race_block(sv, "RACE_ROMAN")
     s_tro = extract_race_block(sv, "RACE_TROJAN")
@@ -1017,7 +1021,8 @@ def generate_configs_and_xmls():
     s_eg = s_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1)
     s_as = s_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1)
     s_am = s_may.replace("RACE_MAYA", "RACE_AMAZON", 1)
-    sv_out = sv.replace("</settlerlist>", f"\n{s_eg}\n{s_as}\n{s_am}\n</settlerlist>")
+    s_s3r = s_rom.replace("RACE_ROMAN", "RACE_S3ROMAN", 1)
+    sv_out = sv.replace("</settlerlist>", f"\n{s_eg}\n{s_as}\n{s_am}\n{s_s3r}\n</settlerlist>")
     open(f"{MOD}/GameData/SettlerValues.xml", "w", encoding="latin1").write(sv_out)
 
     # 3. GameData/jobInfo.xml
@@ -1028,7 +1033,8 @@ def generate_configs_and_xmls():
     j_eg = j_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1)
     j_as = j_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1)
     j_am = j_may.replace("RACE_MAYA", "RACE_AMAZON", 1)
-    ji_out = ji.replace("</joblist>", f"\n{j_eg}\n{j_as}\n{j_am}\n</joblist>")
+    j_s3r = j_rom.replace("RACE_ROMAN", "RACE_S3ROMAN", 1)
+    ji_out = ji.replace("</joblist>", f"\n{j_eg}\n{j_as}\n{j_am}\n{j_s3r}\n</joblist>")
     open(f"{MOD}/GameData/jobInfo.xml", "w", encoding="latin1").write(ji_out)
 
     # 4. GameData/VehicleInfo.xml
@@ -1039,9 +1045,10 @@ def generate_configs_and_xmls():
     v_eg = v_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1)
     v_as = v_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1)
     v_am = v_may.replace("RACE_MAYA", "RACE_AMAZON", 1)
-    vi_out = vi.replace("</VehicleList>", f"\n{v_eg}\n{v_as}\n{v_am}\n</VehicleList>")
+    v_s3r = v_rom.replace("RACE_ROMAN", "RACE_S3ROMAN", 1)
+    vi_out = vi.replace("</VehicleList>", f"\n{v_eg}\n{v_as}\n{v_am}\n{v_s3r}\n</VehicleList>")
     if "</VehicleList>" not in vi:
-        vi_out = re.sub(r"</vehiclelist>", f"\n{v_eg}\n{v_as}\n{v_am}\n</vehiclelist>", vi, flags=re.I)
+        vi_out = re.sub(r"</vehiclelist>", f"\n{v_eg}\n{v_as}\n{v_am}\n{v_s3r}\n</vehiclelist>", vi, flags=re.I)
     open(f"{MOD}/GameData/VehicleInfo.xml", "w", encoding="latin1").write(vi_out)
 
     # 5. Config/SoundTracks.cfg (with CRLF)
@@ -1251,10 +1258,11 @@ def generate_configs_and_xmls():
         eg_blk = "\n\t--// Create Egyptians (stone-heavy)\n" + grab(2).replace("== 2 then", "== 5 then", 1)
         as_blk = "\n\t--// Create Asians (wood-heavy)\n" + grab(1).replace("== 1 then", "== 6 then", 1)
         am_blk = "\n\t--// Create Amazons (balanced)\n" + grab(0).replace("== 0 then", "== 7 then", 1)
+        s3r_blk = "\n\t--// Create Settlers III Romans (balanced)\n" + grab(0).replace("== 0 then", "== 8 then", 1)
         ins_pos = body.find("--//Create AI stuff")
         if ins_pos == -1:
             ins_pos = body.find("-- Create AI stuff")
-        new_body = body[:ins_pos] + eg_blk + "\n" + as_blk + "\n" + am_blk + "\n\n    " + body[ins_pos:]
+        new_body = body[:ins_pos] + eg_blk + "\n" + as_blk + "\n" + am_blk + "\n" + s3r_blk + "\n\n    " + body[ins_pos:]
         return text[:fn_start] + new_body + text[fn_end:]
 
     for fn_name in ("CreateStartResourcesFew", "CreateStartResourcesMedium", "CreateStartResourcesMany"):

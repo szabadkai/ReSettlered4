@@ -1,11 +1,12 @@
-/* s3_nations: ports the 3 missing Settlers III playable tribes into The Settlers IV Gold
- * via the read-only s3_mod/ VFS overlay, expanding the engine from 5 to 8 internal races:
- *   0 = Roman, 1 = Viking, 2 = Maya, 3 = Dark (AI), 4 = Trojan,
- *   5 = Egyptian (Sun Healer), 6 = Asian (Fire-Lance Cannoneer), 7 = Amazon (Venom Huntress).
+/* s3_nations: ports all 4 Settlers III playable tribes into The Settlers IV Gold
+ * via the read-only s3_mod/ VFS overlay, expanding the engine from 5 to 9 internal races:
+ *   0 = S4 Roman, 1 = Viking, 2 = Maya, 3 = Dark (AI), 4 = Trojan,
+ *   5 = Egyptian (Sun Healer), 6 = Asian (Fire-Lance Cannoneer),
+ *   7 = Amazon (Venom Huntress), 8 = S3 Roman (Medic / Settlers III Romans).
  *
  * Static [5]-race tables (CBuildingInfo, CSettlerInfo, CVehicleInfo, combat factor) are
  * relocated into reserved guest memory at 0x05000000..0x05120000 by recomp/codegen.c and
- * runtime/mem.c so all 8 races live contiguously without touching any adjacent globals.
+ * runtime/mem.c so all 9 races live contiguously without touching any adjacent globals.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,22 +34,26 @@
 #define S3_GFX_MGR_PTR      0x00a32a1cu
 #define S3_AI_BLDG_PTR      0x007d27fcu
 
+#define S3_GFX_DIR_TABLE    0x00604a30u /* CGfxManager [42] direction-count table */
+
 static bool s3_active = false;
 static bool s3_races_resolved = false;
 static int s3_last_hud_race = -1;
-static bool s3_roman_gfx_active = false;
-static bool s3_last_hud_s3roman = false;
-static uint32_t s3_guest_names[3]; /* guest strings: "EGYPTIAN", "ASIAN", "AMAZON" */
-static uint32_t s3_guest_s3roman_name; /* guest string: "S3ROMAN" */
+static uint32_t s3_roman_veh_slot = 37u; /* unused of {36, 37}, detected in 00583d80 */
+static bool s3_roman_ingame_loaded = false;
+static bool s3_unloading_s3roman = false;
+static uint32_t s3_guest_names[4]; /* guest strings: "EGYPTIAN", "ASIAN", "AMAZON", "S3ROMAN" */
 static uint32_t s3_rng_state = 0x53334956u;
 
 static inline bool s3_on(void) { return s3_active; }
 bool s3_nations_active(void) { return s3_active; }
+static inline bool s3_is_s3_race(uint32_t r) { return r >= 5u && r <= 8u; }
 
 /* UI / Magic / Vehicle-subclass template race for S3 nations:
  *   5 (Egyptian) -> 0 (Roman)  : Medic specialist / Roman UI
  *   6 (Asian)    -> 4 (Trojan) : Backpack Catapultist specialist / Trojan UI
  *   7 (Amazon)   -> 2 (Maya)   : Blowgun Warrior specialist / Maya UI
+ *   8 (S3 Roman) -> 0 (Roman)  : Medic specialist / Roman UI
  */
 static inline uint32_t s3_base_race(uint32_t r)
 {
@@ -56,6 +61,7 @@ static inline uint32_t s3_base_race(uint32_t r)
     case 5u: return 0u;
     case 6u: return 4u;
     case 7u: return 2u;
+    case 8u: return 0u;
     default: return r;
     }
 }
@@ -63,9 +69,9 @@ static inline uint32_t s3_base_race(uint32_t r)
 /* CGfxManager vehicle slot offset from 30:
  *   5 (Egyptian) -> 3 (slot 33)
  *   6 (Asian)    -> 8 (slot 38)
- *   7 (Amazon)   -> 5 (slot 35, never used by CGfxManager; files stored as
- *                      s3_mod/Gfx/veh_amazon.* and redirected only during load
- *                      so orig/Gfx/35.* stays untouched for campaign restore)
+ *   7 (Amazon)   -> 5 (slot 35, redirected from s3_mod/Gfx/veh_amazon.* during load)
+ *   8 (S3 Roman) -> s3_roman_veh_slot - 30 (6=slot 36 or 7=slot 37, whichever
+ *                   Use4444Palettes() leaves unused; redirected from veh_s3roman.*)
  */
 static inline uint32_t s3_veh_race(uint32_t r)
 {
@@ -73,6 +79,7 @@ static inline uint32_t s3_veh_race(uint32_t r)
     case 5u: return 3u;
     case 6u: return 8u;
     case 7u: return 5u;
+    case 8u: return s3_roman_veh_slot - 30u;
     default: return r;
     }
 }
@@ -89,11 +96,11 @@ static inline uint32_t s3_hud_slot(uint32_t r)
 
 static uint32_t s3_race_name_guest(uint32_t r)
 {
-    if (r < 5u || r > 7u)
+    if (!s3_is_s3_race(r))
         return 0;
     uint32_t idx = r - 5u;
     if (!s3_guest_names[idx]) {
-        static const char *const names[3] = {"EGYPTIAN", "ASIAN", "AMAZON"};
+        static const char *const names[4] = {"EGYPTIAN", "ASIAN", "AMAZON", "S3ROMAN"};
         s3_guest_names[idx] = guest_strdup(names[idx]);
     }
     return s3_guest_names[idx];
@@ -187,6 +194,10 @@ MOD_REPLACE(00496220)
                     MOD_RETURN(4, 7u);
                     return;
                 }
+                if (len == 12u && memcmp(s, "RACE_S3ROMAN", 12) == 0) {
+                    MOD_RETURN(4, 8u);
+                    return;
+                }
             }
         }
     }
@@ -194,20 +205,20 @@ MOD_REPLACE(00496220)
 }
 
 /* ============================================================================
- * 2. CEntityTaskListMgr (JobInfo.xml): expand [5][267] -> [8][267]
+ * 2. CEntityTaskListMgr (JobInfo.xml): expand [5][267] -> [9][267]
  * ============================================================================ */
 
 MOD_HOOK(004e476b)
 {
     if (s3_on())
-        WD(ESP, 8u * S3_TASK_RACE_BYTES); /* 0x2160 instead of 0x14dc */
+        WD(ESP, 9u * S3_TASK_RACE_BYTES); /* 0x258c instead of 0x14dc */
     return 0;
 }
 
 MOD_HOOK(00473058)
 {
     if (s3_on())
-        ECX = 8u * S3_TASK_PER_RACE; /* 0x858 dwords instead of 0x537 */
+        ECX = 9u * S3_TASK_PER_RACE; /* 0x963 dwords instead of 0x537 */
     return 0;
 }
 
@@ -217,7 +228,7 @@ MOD_HOOK(0047319d)
         return 0;
     WD(EBP - 0x20u, ESI);
     WD(EBP - 0x18u, EAX);
-    return ((int32_t)EAX < (int32_t)(8u * S3_TASK_PER_RACE)) ? 0x00473068u : 0x004731aeu;
+    return ((int32_t)EAX < (int32_t)(9u * S3_TASK_PER_RACE)) ? 0x00473068u : 0x004731aeu;
 }
 
 MOD_HOOK(00473344)
@@ -225,27 +236,27 @@ MOD_HOOK(00473344)
     if (!s3_on())
         return 0;
     WD(EBP - 0x20u, ESI);
-    return ((int32_t)ESI < 8) ? 0x004731c9u : 0x00473350u;
+    return ((int32_t)ESI < 9) ? 0x004731c9u : 0x00473350u;
 }
 
 MOD_HOOK(0047416d)
 {
     if (s3_on()) {
-        EBP = ECX + 7u * S3_TASK_RACE_BYTES;
+        EBP = ECX + 8u * S3_TASK_RACE_BYTES;
         WD(ESP + 0x1cu, EBP);
-        WD(ESP + 0x20u, 8u);
+        WD(ESP + 0x20u, 9u);
     }
     return 0;
 }
 
 /* ============================================================================
- * 3. CSettlerInfoMgr & CVehicleInfoMgr: expand [5] -> [8]
+ * 3. CSettlerInfoMgr & CVehicleInfoMgr: expand [5] -> [9]
  * ============================================================================ */
 
 MOD_HOOK(00454a75)
 {
     if (s3_on())
-        ECX = 0x1810u; /* 8 * 70 * 0x2c / 4 */
+        ECX = 0x1b0cu; /* 9 * 70 * 0x2c / 4 */
     return 0;
 }
 
@@ -254,22 +265,22 @@ MOD_HOOK(00457040)
     if (!s3_on())
         return 0;
     WD(EBP - 0x24u, ECX);
-    return ((int32_t)ECX < 8) ? 0x00456f83u : 0x0045704cu;
+    return ((int32_t)ECX < 9) ? 0x00456f83u : 0x0045704cu;
 }
 
 MOD_HOOK(004570c3)
 {
     if (!s3_on())
         return 0;
-    return ((int32_t)ECX < 8) ? 0x00457084u : 0x004570c8u;
+    return ((int32_t)ECX < 9) ? 0x00457084u : 0x004570c8u;
 }
 
-/* Seed default CVehicleInfo structs (including valid flag +0x58 = 1) for races 5..7
- * from their template races 0/4/2 right before f_0046c810 overlays VehicleInfo.xml. */
+/* Seed default CVehicleInfo structs (including valid flag +0x58 = 1) for races 5..8
+ * from their template races 0/4/2/0 right before f_0046c810 overlays VehicleInfo.xml. */
 MOD_HOOK(0046c7fb)
 {
     if (s3_on()) {
-        for (uint32_t r = 5u; r < 8u; r++) {
+        for (uint32_t r = 5u; r < 9u; r++) {
             uint32_t src = S3_VEH_BASE + s3_base_race(r) * S3_VEH_RACE;
             uint32_t dst = S3_VEH_BASE + r * S3_VEH_RACE;
             memcpy(MEM_PTR(dst), MEM_PTR(src), S3_VEH_RACE);
@@ -279,21 +290,21 @@ MOD_HOOK(0046c7fb)
 }
 
 /* ============================================================================
- * 4. AI Building Info Cache (0x7d27fc): expand [5][83] -> [8][83]
- *    Layout in guest buffer (0x1a00 bytes):
- *      +0x0000 : uint8_t  b5[8][83][5]   (0xcf8 bytes, CBuildingInfo +0x34..+0x38)
- *      +0x0d00 : uint16_t bits[8][83]    (0x530 bytes, popcount of +0x2d4..+0x2d8 vec)
- *      +0x1230 : uint8_t  stone[8][83]   (0x298 bytes, CBuildingInfo +0x03)
- *      +0x14c8 : uint8_t  board[8][83]   (0x298 bytes, CBuildingInfo +0x02)
- *      +0x1760 : uint8_t  gold[8][83]    (0x298 bytes, CBuildingInfo +0x04)
+ * 4. AI Building Info Cache (0x7d27fc): expand [5][83] -> [9][83]
+ *    Layout in guest buffer (0x1e00 bytes):
+ *      +0x0000 : uint8_t  b5[9][83][5]   (0xe97 bytes, CBuildingInfo +0x34..+0x38)
+ *      +0x0ea0 : uint16_t bits[9][83]    (0x5d6 bytes, popcount of +0x2d4..+0x2d8 vec)
+ *      +0x1480 : uint8_t  stone[9][83]   (0x2eb bytes, CBuildingInfo +0x03)
+ *      +0x1770 : uint8_t  board[9][83]   (0x2eb bytes, CBuildingInfo +0x02)
+ *      +0x1a60 : uint8_t  gold[9][83]    (0x2eb bytes, CBuildingInfo +0x04)
  * ============================================================================ */
 
 #define AI_OFF_B5    0x0000u
-#define AI_OFF_BITS  0x0d00u
-#define AI_OFF_STONE 0x1230u
-#define AI_OFF_BOARD 0x14c8u
-#define AI_OFF_GOLD  0x1760u
-#define AI_BUF_SIZE  0x1a00u
+#define AI_OFF_BITS  0x0ea0u
+#define AI_OFF_STONE 0x1480u
+#define AI_OFF_BOARD 0x1770u
+#define AI_OFF_GOLD  0x1a60u
+#define AI_BUF_SIZE  0x1e00u
 
 static uint16_t popcount_vec(uint32_t beg, uint32_t end)
 {
@@ -314,7 +325,7 @@ MOD_REPLACE(004f70d0)
 {
     uint32_t ptr = RD(S3_AI_BLDG_PTR);
     if (!ptr) {
-        uint32_t races = s3_on() ? 8u : 5u;
+        uint32_t races = s3_on() ? 9u : 5u;
         ptr = guest_alloc(AI_BUF_SIZE);
         for (uint32_t r = 0; r < races; r++) {
             for (uint32_t b = 1u; b < S3_BLDG_COUNT; b++) {
@@ -337,7 +348,7 @@ MOD_REPLACE(004f7130)
 {
     int32_t r = (int32_t)RD(ESP + 4u);
     uint32_t b = RD(ESP + 8u);
-    int32_t max_r = s3_on() ? 8 : 5;
+    int32_t max_r = s3_on() ? 9 : 5;
     if (r < 0 || r >= max_r || b >= S3_BLDG_COUNT) {
         MOD_RETURN(8, 0u);
         return;
@@ -349,7 +360,7 @@ MOD_REPLACE(004f7160)
 {
     int32_t r = (int32_t)RD(ESP + 4u);
     uint32_t b = RD(ESP + 8u);
-    int32_t max_r = s3_on() ? 8 : 5;
+    int32_t max_r = s3_on() ? 9 : 5;
     if (r < 0 || r >= max_r || b >= S3_BLDG_COUNT) {
         MOD_RETURN(8, 0u);
         return;
@@ -361,7 +372,7 @@ MOD_REPLACE(004f7190)
 {
     int32_t r = (int32_t)RD(ESP + 4u);
     uint32_t b = RD(ESP + 8u);
-    int32_t max_r = s3_on() ? 8 : 5;
+    int32_t max_r = s3_on() ? 9 : 5;
     if (r < 0 || r >= max_r || b >= S3_BLDG_COUNT) {
         MOD_RETURN(8, 0u);
         return;
@@ -373,7 +384,7 @@ MOD_REPLACE(004f71c0)
 {
     int32_t r = (int32_t)RD(ESP + 4u);
     uint32_t b = RD(ESP + 8u);
-    int32_t max_r = s3_on() ? 8 : 5;
+    int32_t max_r = s3_on() ? 9 : 5;
     if (r < 0 || r >= max_r || b >= S3_BLDG_COUNT) {
         MOD_RETURN(8, 0u);
         return;
@@ -385,7 +396,7 @@ MOD_REPLACE(004f71f0)
 {
     int32_t r = (int32_t)RD(ESP + 4u);
     uint32_t b = RD(ESP + 8u);
-    int32_t max_r = s3_on() ? 8 : 5;
+    int32_t max_r = s3_on() ? 9 : 5;
     if (r < 0 || r >= max_r || b >= S3_BLDG_COUNT) {
         MOD_RETURN(8, 0u);
         return;
@@ -428,42 +439,56 @@ static void s3_gfx_unload_slot(uint32_t mgr, uint32_t slot)
     cpu.last_ret = lr;
 }
 
-static bool s3_want_s3_romans(void)
+/* Load S3 Roman buildings (slot 18) and settlers (slot 28) on match entry.
+ * Slots 18 (0x12, GuiSetMDStartscreens) and 28 (0x1c, GuiSetAOStartscreens) are
+ * menu-only GUI sets unloaded by 004ecee0 on game start and never used in-game,
+ * so race 8 (S3 Romans) can coexist simultaneously with race 0 (S4 Romans). */
+static void s3_ensure_s3roman_ingame(void)
 {
-    return s3_on() && (s3_campaigns_is_active_map() || patch_on(P_S3_ROMANS));
-}
-
-/* Hot-swap Roman GFX slots 10 (buildings), 20 (settlers), and 30 (vehicles/ships)
- * between Settlers III Romans (during S3 campaigns, or always when s3_romans=1)
- * and vanilla Settlers IV Romans. */
-static void s3_sync_roman_gfx(void)
-{
-    bool want = s3_want_s3_romans();
-    if (want == s3_roman_gfx_active)
+    if (!s3_on() || s3_roman_ingame_loaded)
         return;
     uint32_t mgr = RD(S3_GFX_MGR_PTR);
     if (!mgr)
         return;
-    s3_gfx_unload_slot(mgr, 10u);
-    s3_gfx_unload_slot(mgr, 20u);
-    s3_gfx_unload_slot(mgr, 30u);
-    vfs_set_s3_roman_gfx(want);
-    if (!s3_gfx_load_slot(mgr, 20u, 0u, 1u, 0x3au))
-        rt_log("s3_nations: warning: failed to reload Roman settler Gfx/20 (s3=%d)", want);
-    if (!s3_gfx_load_slot(mgr, 10u, 1u, 1u, 0x3fu))
-        rt_log("s3_nations: warning: failed to reload Roman building Gfx/10 (s3=%d)", want);
-    if (!s3_gfx_load_slot(mgr, 30u, 4u, 1u, 9u))
-        rt_log("s3_nations: warning: failed to reload Roman vehicle Gfx/30 (s3=%d)", want);
-    s3_roman_gfx_active = want;
-    rt_log("s3_nations: %s Roman sprites (Gfx/10, 20, 30)",
-           want ? "loaded Settlers III" : "restored vanilla Settlers IV");
+    s3_unloading_s3roman = true;
+    s3_gfx_unload_slot(mgr, 18u);
+    s3_gfx_unload_slot(mgr, 28u);
+    s3_unloading_s3roman = false;
+
+    vfs_set_s3_roman_gfx(true);
+    if (!s3_gfx_load_slot(mgr, 28u, 0u, 1u, 0x3au))
+        rt_log("s3_nations: warning: failed to load S3 Roman settler Gfx/28");
+    if (!s3_gfx_load_slot(mgr, 18u, 1u, 1u, 0x3fu))
+        rt_log("s3_nations: warning: failed to load S3 Roman building Gfx/18");
+    vfs_set_s3_roman_gfx(false);
+
+    /* Slot 28 defaults to 1 dir (GUI) in 0x604a30; settlers have 6 directions. */
+    WD(S3_GFX_DIR_TABLE + 28u * 4u, 6u);
+    s3_roman_ingame_loaded = true;
+    rt_log("s3_nations: loaded Settlers III Roman sprites (Gfx/18, 28, %u)", s3_roman_veh_slot);
+}
+
+static void s3_unload_s3roman_ingame(void)
+{
+    if (!s3_roman_ingame_loaded)
+        return;
+    uint32_t mgr = RD(S3_GFX_MGR_PTR);
+    s3_unloading_s3roman = true;
+    if (mgr) {
+        s3_gfx_unload_slot(mgr, 18u);
+        s3_gfx_unload_slot(mgr, 28u);
+    }
+    WD(S3_GFX_DIR_TABLE + 28u * 4u, 1u);
+    s3_roman_ingame_loaded = false;
+    s3_unloading_s3roman = false;
 }
 
 MOD_REPLACE(00583d80)
 {
     uint32_t mgr = ECX;
     vfs_set_s3_roman_gfx(false);
-    s3_roman_gfx_active = false;
+    s3_roman_ingame_loaded = false;
+    WD(S3_GFX_DIR_TABLE + 28u * 4u, 1u);
     MOD_ORIGINAL(00583d80);
     if (s3_on()) {
         uint32_t lr = cpu.last_ret;
@@ -483,16 +508,56 @@ MOD_REPLACE(00583d80)
             if (!vok)
                 rt_log("s3_nations: warning: failed to load vehicle Gfx/%u", vehicles[i]);
         }
+        /* Pick whichever shadow slot (36 vs 37) Use4444Palettes() left unused for S3 Roman vehicles */
+        s3_roman_veh_slot = (RD(mgr + 36u * 8u + 0x5ecu) == 0u) ? 36u : 37u;
+        vfs_set_s3_roman_gfx(true);
+        if (!s3_gfx_load_slot(mgr, s3_roman_veh_slot, 4u, 1u, 9u))
+            rt_log("s3_nations: warning: failed to load S3 Roman vehicle Gfx/%u", s3_roman_veh_slot);
+        vfs_set_s3_roman_gfx(false);
+
+        /* Ensure 6-direction frame counting in f_00586160 for all S3 settler/vehicle slots */
+        WD(S3_GFX_DIR_TABLE + 25u * 4u, 6u);
+        WD(S3_GFX_DIR_TABLE + 26u * 4u, 6u);
+        WD(S3_GFX_DIR_TABLE + 27u * 4u, 6u);
+        WD(S3_GFX_DIR_TABLE + 35u * 4u, 6u);
+        WD(S3_GFX_DIR_TABLE + 38u * 4u, 6u);
+        WD(S3_GFX_DIR_TABLE + s3_roman_veh_slot * 4u, 6u);
+
         AL = 1u;
         cpu.last_ret = lr;
     }
+}
+
+/* Protect in-game S3 Roman slots 18 & 28 from 004ecee0's menu-GUI unload calls */
+MOD_REPLACE(00587ea0)
+{
+    if (s3_on() && s3_roman_ingame_loaded && !s3_unloading_s3roman) {
+        uint32_t slot = RD(ESP + 4u);
+        if (slot == 18u || slot == 28u) {
+            MOD_RETURN(4, 0u);
+            return;
+        }
+        if (slot == 0xffffffffu) {
+            s3_roman_ingame_loaded = false;
+            WD(S3_GFX_DIR_TABLE + 28u * 4u, 1u);
+        }
+    }
+    MOD_ORIGINAL(00587ea0);
+}
+
+/* Yield slots 18 & 28 cleanly back to menu screens (Mission Disk / Trojan menus) */
+MOD_REPLACE(00572550)
+{
+    if (s3_on() && s3_roman_ingame_loaded)
+        s3_unload_s3roman_ingame();
+    MOD_ORIGINAL(00572550);
 }
 
 MOD_REPLACE(00586070)
 {
     if (s3_on()) {
         uint32_t r = RD(ESP + 4u);
-        if (r >= 5u && r <= 7u)
+        if (s3_is_s3_race(r))
             WD(ESP + 4u, s3_veh_race(r));
     }
     MOD_ORIGINAL(00586070);
@@ -502,7 +567,7 @@ MOD_REPLACE(00586100)
 {
     if (s3_on()) {
         uint32_t r = RD(ESP + 4u);
-        if (r >= 5u && r <= 7u)
+        if (s3_is_s3_race(r))
             WD(ESP + 4u, s3_veh_race(r));
     }
     MOD_ORIGINAL(00586100);
@@ -512,7 +577,7 @@ MOD_REPLACE(00586600)
 {
     if (s3_on()) {
         uint32_t r = RD(ESP + 8u);
-        if (r >= 5u && r <= 7u)
+        if (s3_is_s3_race(r))
             WD(ESP + 8u, s3_veh_race(r));
     }
     MOD_ORIGINAL(00586600);
@@ -525,7 +590,7 @@ MOD_REPLACE(00586600)
 MOD_HOOK(004c6292)
 {
     if (s3_on()) {
-        s3_sync_roman_gfx();
+        s3_ensure_s3roman_ingame();
         vfs_set_hud_race((int)EAX);
         EAX = s3_base_race(EAX);
     }
@@ -535,21 +600,15 @@ MOD_HOOK(004c6292)
 MOD_HOOK(004ecee0)
 {
     if (s3_on()) {
-        s3_sync_roman_gfx();
+        s3_ensure_s3roman_ingame();
         int cur = (int)EAX;
-        bool need_hud_reload = false;
         if (s3_last_hud_race >= 0 && s3_last_hud_race != cur &&
-            s3_hud_slot((uint32_t)s3_last_hud_race) == s3_hud_slot((uint32_t)cur))
-            need_hud_reload = true;
-        if (cur == 0 && s3_last_hud_race == 0 && s3_last_hud_s3roman != s3_roman_gfx_active)
-            need_hud_reload = true;
-        if (need_hud_reload) {
-            /* Force CGfxManager to reload the shared HUD slot (Roman 9 <-> S3 Roman / Egypt) */
+            s3_hud_slot((uint32_t)s3_last_hud_race) == s3_hud_slot((uint32_t)cur)) {
+            /* Force CGfxManager to reload the shared HUD slot (9: S4 Roman / Egypt / S3 Roman) */
             s3_gfx_unload_slot(RD(S3_GFX_MGR_PTR), s3_hud_slot((uint32_t)cur));
         }
         vfs_set_hud_race(cur);
         s3_last_hud_race = cur;
-        s3_last_hud_s3roman = s3_roman_gfx_active;
         EAX = s3_base_race(EAX);
     }
     return 0;
@@ -587,6 +646,9 @@ MOD_HOOK(00485d0a)
 {
     if (!s3_on())
         return 0;
+    /* Spell flags pack a 3-bit race (0..7) at bits 24..26; map S3 Roman (8) -> Roman (0) */
+    if (ECX == 8u)
+        ECX = 0u;
     return ((int32_t)ECX >= 0 && (int32_t)ECX < 8) ? 0x00485d0fu : 0x00485d53u;
 }
 
@@ -596,7 +658,7 @@ static uint32_t s3_swap_player_race(uint32_t player, uint32_t *saved_addr, uint3
     if (player >= 1u && player <= 8u) {
         uint32_t addr = S3_PLAYER_RACE_BASE + player * S3_PLAYER_STRIDE;
         uint32_t r = RD(addr);
-        if (r >= 5u && r <= 7u) {
+        if (s3_is_s3_race(r)) {
             *saved_addr = addr;
             *saved_val = r;
             WD(addr, s3_base_race(r));
@@ -610,7 +672,7 @@ MOD_REPLACE(004b4d50)
 {
     uint32_t arg_addr = ESP + 4u;
     uint32_t r = RD(arg_addr);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(arg_addr, s3_base_race(r));
     MOD_ORIGINAL(004b4d50);
@@ -622,7 +684,7 @@ MOD_REPLACE(004b71a0)
 {
     uint32_t arg_addr = ESP + 4u;
     uint32_t r = RD(arg_addr);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(arg_addr, s3_base_race(r));
     MOD_ORIGINAL(004b71a0);
@@ -634,7 +696,7 @@ MOD_REPLACE(004b7230)
 {
     uint32_t arg_addr = ESP + 4u;
     uint32_t r = RD(arg_addr);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(arg_addr, s3_base_race(r));
     MOD_ORIGINAL(004b7230);
@@ -647,7 +709,7 @@ MOD_REPLACE(004b4ee0)
 {
     uint32_t field = ECX + 4u;
     uint32_t r = RD(field);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(field, s3_base_race(r));
     MOD_ORIGINAL(004b4ee0);
@@ -659,7 +721,7 @@ MOD_REPLACE(004b5180)
 {
     uint32_t field = ECX + 4u;
     uint32_t r = RD(field);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(field, s3_base_race(r));
     MOD_ORIGINAL(004b5180);
@@ -728,37 +790,22 @@ MOD_REPLACE(004b7850)
 
 MOD_HOOK(004c7343)
 {
-    if (s3_on()) {
-        s3_sync_roman_gfx();
-        if (ESI == 0u && s3_want_s3_romans())
-            ESI = 9u; /* 9=S3ROMAN (Settlers III Roman soundtrack) */
-        else if (ESI >= 5u && ESI <= 7u)
-            ESI += 1u; /* 6=EGYPTIAN, 7=ASIAN, 8=AMAZON (5 is MENU) */
-    }
+    if (s3_on() && s3_is_s3_race(ESI))
+        ESI += 1u; /* 6=EGYPTIAN, 7=ASIAN, 8=AMAZON, 9=S3ROMAN (5 is MENU) */
     return 0;
 }
 
 MOD_HOOK(004f3cc0)
 {
-    if (s3_on()) {
-        if (EAX == 9u) {
-            if (!s3_guest_s3roman_name)
-                s3_guest_s3roman_name = guest_strdup("S3ROMAN");
-            rt_log("s3_nations: loading soundtrack section S3ROMAN");
-            PUSH32(7u);
-            PUSH32(s3_guest_s3roman_name);
-            return 0x004f3ce5u;
-        }
-        if (EAX >= 6u && EAX <= 8u) {
-            uint32_t r = EAX - 1u; /* 5, 6, 7 */
-            static const uint32_t lens[3] = {8u, 5u, 6u}; /* EGYPTIAN, ASIAN, AMAZON */
-            static const char *const names[3] = {"EGYPTIAN", "ASIAN", "AMAZON"};
-            uint32_t ptr = s3_race_name_guest(r);
-            rt_log("s3_nations: loading soundtrack section %s", names[r - 5u]);
-            PUSH32(lens[r - 5u]);
-            PUSH32(ptr);
-            return 0x004f3ce5u;
-        }
+    if (s3_on() && EAX >= 6u && EAX <= 9u) {
+        uint32_t r = EAX - 1u; /* 5, 6, 7, 8 */
+        static const uint32_t lens[4] = {8u, 5u, 6u, 7u}; /* EGYPTIAN, ASIAN, AMAZON, S3ROMAN */
+        static const char *const names[4] = {"EGYPTIAN", "ASIAN", "AMAZON", "S3ROMAN"};
+        uint32_t ptr = s3_race_name_guest(r);
+        rt_log("s3_nations: loading soundtrack section %s", names[r - 5u]);
+        PUSH32(lens[r - 5u]);
+        PUSH32(ptr);
+        return 0x004f3ce5u;
     }
     return 0;
 }
@@ -767,7 +814,7 @@ MOD_REPLACE(004f3100)
 {
     if (s3_on()) {
         uint32_t r = RD(ESP + 4u);
-        if (r >= 5u && r <= 7u) {
+        if (s3_is_s3_race(r)) {
             MOD_RETURN(0, s3_race_name_guest(r));
             return;
         }
@@ -776,9 +823,10 @@ MOD_REPLACE(004f3100)
 }
 
 /* ============================================================================
- * 10. Lobby Race Selector, Helmet Icons (334..336), Random & Player Creation
+ * 10. Lobby Race Selector, Helmet Icons (334..337), Random & Player Creation
  *     Lobby race values in CGameType + 0x17c + player*4:
- *       0=Roman, 1=Viking, 2=Maya, 4=Trojan, 6=Egyptian, 7=Asian, 8=Amazon, 5=Random
+ *       0=S4 Roman, 1=Viking, 2=Maya, 4=Trojan,
+ *       6=Egyptian, 7=Asian, 8=Amazon, 9=S3 Roman, 5=Random
  * ============================================================================ */
 
 MOD_HOOK(0057b925)
@@ -792,10 +840,10 @@ MOD_HOOK(0057b925)
 
     uint32_t btn = RD(ESI + 8u);
     bool allow_trojan = (RB(0x00a15880u) & BL) != 0;
-    static const uint32_t order_with_trojan[8] = {0u, 1u, 2u, 4u, 6u, 7u, 8u, 5u};
-    static const uint32_t order_no_trojan[7]   = {0u, 1u, 2u, 6u, 7u, 8u, 5u};
+    static const uint32_t order_with_trojan[9] = {0u, 1u, 2u, 4u, 6u, 7u, 8u, 9u, 5u};
+    static const uint32_t order_no_trojan[8]   = {0u, 1u, 2u, 6u, 7u, 8u, 9u, 5u};
     const uint32_t *order = allow_trojan ? order_with_trojan : order_no_trojan;
-    int count = allow_trojan ? 8 : 7;
+    int count = allow_trojan ? 9 : 8;
 
     uint32_t slot = gt + player * 4u + 0x17cu;
     uint32_t cur = RD(slot);
@@ -816,7 +864,7 @@ MOD_HOOK(0057b925)
 
 MOD_HOOK(00539a9c)
 {
-    if (s3_on() && EAX >= 6u && EAX <= 8u) {
+    if (s3_on() && EAX >= 6u && EAX <= 9u) {
         EAX = 334u + (EAX - 6u);
         return 0x00539aa3u;
     }
@@ -825,7 +873,7 @@ MOD_HOOK(00539a9c)
 
 MOD_HOOK(00539e12)
 {
-    if (s3_on() && ECX >= 6u && ECX <= 8u) {
+    if (s3_on() && ECX >= 6u && ECX <= 9u) {
         EDX = 334u + (ECX - 6u);
         return 0x00539e19u;
     }
@@ -848,18 +896,18 @@ MOD_REPLACE(004ce490)
         uint32_t gt = RD(S3_GAMETYPE_PTR);
         int32_t n = gt ? (int32_t)RD(gt + 0x300u) : 0;
         bool allow_trojan = gt && ((RB(gt + 0x218u) & 1u) != 0);
-        static const uint32_t pool_with_trojan[7] = {0u, 1u, 2u, 4u, 5u, 6u, 7u};
-        static const uint32_t pool_no_trojan[6]   = {0u, 1u, 2u, 5u, 6u, 7u};
+        static const uint32_t pool_with_trojan[8] = {0u, 1u, 2u, 4u, 5u, 6u, 7u, 8u};
+        static const uint32_t pool_no_trojan[7]   = {0u, 1u, 2u, 5u, 6u, 7u, 8u};
         const uint32_t *pool = allow_trojan ? pool_with_trojan : pool_no_trojan;
-        uint32_t plen = allow_trojan ? 7u : 6u;
+        uint32_t plen = allow_trojan ? 8u : 7u;
 
         for (int32_t i = 0; i < n; i++) {
             uint32_t slot = gt + 0x17cu + (uint32_t)i * 4u;
             uint32_t r = RD(slot);
             if (r == 5u) {
                 WD(slot, pool[s3_next_rand() % plen]);
-            } else if (r >= 6u && r <= 8u) {
-                WD(slot, r - 1u); /* lobby 6/7/8 -> internal 5/6/7 */
+            } else if (r >= 6u && r <= 9u) {
+                WD(slot, r - 1u); /* lobby 6/7/8/9 -> internal 5/6/7/8 */
             }
         }
         s3_races_resolved = true;
@@ -870,19 +918,20 @@ MOD_REPLACE(004ce490)
 MOD_REPLACE(004e5390)
 {
     if (s3_on()) {
+        s3_ensure_s3roman_ingame();
         uint32_t gt = RD(S3_GAMETYPE_PTR);
         int32_t n = gt ? (int32_t)RD(gt + 0x300u) : 0;
         bool is_save = gt && (RB(gt + 0x294u) != 0);
         bool is_sp   = gt && (RB(gt + 0x2acu) != 0);
-        /* Only remap lobby 6/7/8 -> internal 5/6/7 for new non-lobby
+        /* Only remap lobby 6/7/8/9 -> internal 5/6/7/8 for new non-lobby
          * singleplayer games (e.g. S3 campaigns whose Chunk 2 uses lobby IDs).
-         * Multiplayer clients receive already-resolved internal IDs (5/6/7)
+         * Multiplayer clients receive already-resolved internal IDs (5..8)
          * from the host's 004ce490, and savegames already store internal IDs. */
         bool need_remap = !s3_races_resolved && is_sp && !is_save;
         for (int32_t i = 0; i < n; i++) {
             uint32_t slot = gt + 0x17cu + (uint32_t)i * 4u;
             uint32_t r = RD(slot);
-            if (need_remap && r >= 6u && r <= 8u) {
+            if (need_remap && r >= 6u && r <= 9u) {
                 r -= 1u;
                 WD(slot, r);
             }
@@ -922,7 +971,7 @@ MOD_REPLACE(004a5a60)
 {
     if (s3_on()) {
         uint32_t r = RD(ESP + 4u) & 0xffu;
-        if (r >= 5u && r <= 7u)
+        if (s3_is_s3_race(r))
             WD(ESP + 4u, s3_base_race(r));
     }
     MOD_ORIGINAL(004a5a60);
@@ -966,7 +1015,7 @@ MOD_REPLACE(005706b0)
 {
     uint32_t arg_addr = ESP + 4u;
     uint32_t r = RD(arg_addr);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(arg_addr, s3_base_race(r));
     MOD_ORIGINAL(005706b0);
@@ -978,7 +1027,7 @@ MOD_REPLACE(00571a90)
 {
     uint32_t arg_addr = ESP + 4u;
     uint32_t r = RD(arg_addr);
-    bool swapped = s3_on() && r >= 5u && r <= 7u;
+    bool swapped = s3_on() && s3_is_s3_race(r);
     if (swapped)
         WD(arg_addr, s3_base_race(r));
     MOD_ORIGINAL(00571a90);
@@ -989,7 +1038,7 @@ MOD_REPLACE(00571a90)
 /* ============================================================================
  * 12. CPileMgr::ConvertGoodForRace (f_0041b9d0)
  *     Indexes a [5][15] pair table at 0x627770 to translate race-specific goods
- *     (alcohol / specialist weapons). Map races 5/6/7 to their template races so
+ *     (alcohol / specialist weapons). Map races 5..8 to their template races so
  *     out-of-bounds reads never corrupt GOOD_STONE (0x20) or other goods.
  * ============================================================================ */
 
@@ -997,7 +1046,7 @@ MOD_REPLACE(0041b9d0)
 {
     if (s3_on()) {
         uint32_t r = RD(ESP + 8u);
-        if (r >= 5u && r <= 7u)
+        if (s3_is_s3_race(r))
             WD(ESP + 8u, s3_base_race(r));
     }
     MOD_ORIGINAL(0041b9d0);
@@ -1039,7 +1088,7 @@ MOD_REPLACE(0041db60)
         }
         orig_or = RB(bldg + 0x20u);
         uint32_t r = orig_or & 0xfu;
-        if (r >= 5u && r <= 7u) {
+        if (s3_is_s3_race(r)) {
             WB(bldg + 0x20u, (uint8_t)((orig_or & 0xf0u) | (s3_base_race(r) & 0xfu)));
             swapped = true;
         }
