@@ -146,6 +146,9 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_S3_NATIONS] = "Siedler-III-Völker (Ägypter, Asiaten, Amazonen)",
     [T_PATCH_S3_NATIONS_HINT] = "Fügt Ägypter, Asiaten und Amazonen aus Die Siedler III "
         "samt eigenen Spezialeinheiten, Symbolen und Musik aus dem s3_mod-Ordner hinzu.",
+    [T_PATCH_S3_ROMANS] = "Siedler-III-Römer überall",
+    [T_PATCH_S3_ROMANS_HINT] = "Verwendet die römischen Gebäude, Siedler, Schiffe, Symbole und "
+        "Musik aus Die Siedler III auch im freien Spiel. Aus gelten sie nur in S3-Kampagnen.",
     [T_PATCH_SPEED_BUTTON] = "Tempo-Knopf",
     [T_PATCH_SPEED_BUTTON_HINT] = "Ein Knopf oben rechts über der Karte, nur im Spiel. Tippen "
         "schaltet das Spieltempo 1x, 1,5x und 2x weiter (die 1, 2 und 3 des Ziffernblocks); "

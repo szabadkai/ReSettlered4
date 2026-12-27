@@ -348,15 +348,15 @@ S3_TO_S4_BLDG = {
     29: 18,  # Sulfur Mine (A) -> SULFURMINE
     30: 5,   # Waterworks -> WATERWORKHUT
     31: 23,  # Catapult Hall (R) -> VEHICLEHALL
-    32: 31,  # Shipyard -> SHIPYARD
-    33: 32,  # Harbor -> PORT
+    32: 58,  # Shipyard -> directional SHIPYARDA..F (58..63)
+    33: 52,  # Harbor -> directional PORTA..F (52..57)
     34: 33,  # Marketplace -> MARKETPLACE
     35: 27,  # Healer -> HEALERHUT
     36: 82,  # Rice Farm (A) -> SUNFLOWERFARMERHUT (Asian Rice Farm)
     37: 16,  # Gem Mine (E/Z) -> GOLDMINE
     38: 35,  # Brewery (E) -> VINYARD (Egyptian Brewery)
-    39: 25,  # Coal Maker (R) -> CHARCOALMAKER
-    40: 29,  # Gunpowder Maker (A) -> GUNPOWDERMAKERHUT
+    39: 17,  # Coal Maker (R) -> COALMINE (RACE_ROMAN has no CHARCOALMAKER role)
+    40: 28,  # Gunpowder Maker (A) -> AMMOMAKERHUT (BUILDING_GUNPOWDERMAKERHUT=29 has no role)
     41: 44,  # Pyramid (E) -> BIGTEMPLE
     42: 43,  # Sphinx (E) -> SMALLTEMPLE
     43: 44,  # Big Temple (R) -> BIGTEMPLE
@@ -369,7 +369,7 @@ S3_TO_S4_BLDG = {
     50: 23,  # Gong Hall (Z) -> VEHICLEHALL
     51: 36,  # Beekeeper (Z) -> AGAVEFARMERHUT (Amazon Apiary)
     52: 37,  # Mead Maker (Z) -> TEQUILAMAKERHUT (Amazon Meadery)
-    53: 29,  # Alchemist's Den (Z) -> GUNPOWDERMAKERHUT
+    53: 28,  # Alchemist's Den (Z) -> AMMOMAKERHUT (BUILDING_GUNPOWDERMAKERHUT=29 has no role)
     54: 43,  # Small Temple (Z) -> SMALLTEMPLE
     55: 44,  # Big Temple (Z) -> BIGTEMPLE
     56: 18,  # Sulfur Mine (Z) -> SULFURMINE
@@ -377,6 +377,55 @@ S3_TO_S4_BLDG = {
 
 S4_MIL_BLDGS = {46, 47, 48}
 S4_TOWER_CAP = {46: 6, 47: 8, 48: 10}
+# S4 <flag> ensign offsets per S3 race (0=Rom, 1=Egy, 2=Asi, 3=Ama)
+S4_STORAGE_FLAG_OFF  = {0: (5, 8), 1: (5, 8), 2: (5, 9), 3: (4, 7)}
+S4_BARRACKS_FLAG_OFF = {0: (3, 8), 1: (3, 8), 2: (4, 6), 3: (2, 4)}
+
+# Water-facing unit vectors for directional S4 PORTA..F (52..57) & SHIPYARDA..F (58..63)
+_PORT_DIRS = (
+    (52,  3.0,  10.3),  # PORTA
+    (53, -4.6,   2.3),  # PORTB
+    (54, -6.8,  -3.5),  # PORTC
+    (55,  2.2,  -5.4),  # PORTD
+    (56,  7.0,   1.9),  # PORTE
+    (57,  6.9,   8.1),  # PORTF
+)
+_SHIPYARD_DIRS = (
+    (58,  1.5,   7.8),  # SHIPYARDA
+    (59, -5.1,   2.3),  # SHIPYARDB
+    (60, -7.6,  -5.1),  # SHIPYARDC
+    (61,  2.6,  -4.8),  # SHIPYARDD
+    (62,  7.9,   3.4),  # SHIPYARDE
+    (63,  8.4,   9.4),  # SHIPYARDF
+)
+
+
+def pick_coastal_bldg(is_port: bool, terrains: bytes, W: int, x: int, y: int) -> int:
+    """Choose directional PORTA..F (52..57) or SHIPYARDA..F (58..63) facing nearby water."""
+    wx = wy = cnt = 0
+    for dy in range(-14, 15):
+        ny = y + dy
+        if ny < 0 or ny >= W:
+            continue
+        row = ny * W
+        for dx in range(-14, 15):
+            nx = x + dx
+            if 0 <= nx < W and terrains[row + nx] <= 0x07:
+                wx += dx
+                wy += dy
+                cnt += 1
+    dirs = _PORT_DIRS if is_port else _SHIPYARD_DIRS
+    if cnt == 0:
+        return dirs[0][0]
+    best_id = dirs[0][0]
+    best_score = -1e18
+    for bid, vx, vy in dirs:
+        norm = (vx * vx + vy * vy) ** 0.5
+        score = (wx * vx + wy * vy) / norm
+        if score > best_score:
+            best_score = score
+            best_id = bid
+    return best_id
 
 
 def map_s3_good(g: int, owner_s3_race: int = 0) -> int:
@@ -621,6 +670,11 @@ def _emit_lua_script(mission_id: int, code: str, mnum: int, players: list[dict],
             init_extra.append(f"    Vars.Save4 = Goods.Amount(1, {s4_good_id})")
             init_extra.append("    request_event(S3_TrackGood, Events.FIVE_TICKS)")
 
+    def need_clock(seconds: int):
+        tick_funcs.append(("S3_ShowClock", seconds))
+        reg_funcs.append("S3_ShowClock")
+        init_extra.append("    request_event(S3_ShowClock, Events.FIRST_TICK_OF_NEW_OR_LOADED_GAME)")
+
     def defeat_expr(ps: list[int]) -> str:
         return " and ".join(f"Game.HasPlayerLost({p}) == 1" for p in ps)
 
@@ -840,7 +894,7 @@ def _emit_lua_script(mission_id: int, code: str, mnum: int, players: list[dict],
     elif mission_id == 56:  # QOTA_Z08 (5 Large Residences in NE region)
         win_cond = "Buildings.Amount(1, 42, Buildings.READY) >= 5 and Game.IsAreaOwned(1, 520, 180, 120) == 1"
     elif mission_id == 58:  # QOTA_Z10 (reordered: rt1=p2 Rom ally, rt2=p3 Egy, rt3=p4 Asi)
-        init_extra.append("    Game.ShowClock(120 * 60)")
+        need_clock(120 * 60)
         win_cond = f"({defeat_expr([3, 4])}) or Game.Time() >= 120"
         lose_cond = "Game.HasPlayerLost(2) == 1"
     elif mission_id == 59:  # QOTA_Z11 (reordered: rt3=p4 Egy)
@@ -857,7 +911,7 @@ def _emit_lua_script(mission_id: int, code: str, mnum: int, players: list[dict],
     elif mission_id == 62:  # QOTA_G02
         win_cond = own_all_expr(1, [(198,138),(283,193),(345,209),(371,230),(417,218),(276,149)])
     elif mission_id == 63:  # QOTA_G03
-        init_extra.append("    Game.ShowClock(120 * 60)")
+        need_clock(120 * 60)
         win_cond = "Game.Time() >= 120 and Game.HasPlayerLost(1) == 0"
     elif mission_id == 64:  # QOTA_G04
         need_mana_tracker()
@@ -866,7 +920,7 @@ def _emit_lua_script(mission_id: int, code: str, mnum: int, players: list[dict],
     elif mission_id == 66:  # QOTA_G06 (no-towers commando raid, < 75 min)
         skip_default_p1_loss = True
         need_soldier_helper()
-        init_extra.append("    Game.ShowClock(75 * 60)")
+        need_clock(75 * 60)
         no_gongs = " and ".join(
             no_bldg_in_area(p, 23, 243, 540, 5) + " and " + no_bldg_in_area(p, 23, 260, 551, 5)
             for p in range(1, len(players) + 1)
@@ -876,7 +930,7 @@ def _emit_lua_script(mission_id: int, code: str, mnum: int, players: list[dict],
     elif mission_id == 67:  # QOTA_G07
         win_cond = defeat_expr([2, 3])
     elif mission_id == 68:  # QOTA_G08 (capture 3 towers before 60 min & hold 10 min)
-        init_extra.append("    Game.ShowClock(60 * 60)")
+        need_clock(60 * 60)
         init_extra.append("    Vars.Save5 = -1")
         extra_victory_body = [
             "    local all3 = (Buildings.ExistsBuildingInArea(1, 46, 180, 483, 4, Buildings.READY) >= 1 and",
@@ -983,6 +1037,14 @@ def _emit_lua_script(mission_id: int, code: str, mnum: int, players: list[dict],
                 "        Magic.IncreaseMana(2, 30)",
                 "        Settlers.AddSettlers(222, 342, 2, Settlers.PRIEST, 1)",
                 "    end",
+                "end",
+                "",
+            ]
+        elif isinstance(tf, tuple) and tf[0] == "S3_ShowClock":
+            secs = tf[1]
+            out += [
+                "function S3_ShowClock()",
+                f"    Game.ShowClock({secs})",
                 "end",
                 "",
             ]
@@ -1097,6 +1159,7 @@ def convert_one_map(
     res_arr = area[9 : 4 + ntiles * 6 : 6]
 
     # Pre-scan Chunk 8 buildings so we clear deco objects under building centers
+    # and orient coastal buildings (Shipyard/Harbor) toward nearby water.
     bldg_tiles = set()
     bldg_records = []
     if 8 in ch:
@@ -1107,13 +1170,76 @@ def convert_one_map(
             if ow not in s3_to_s4_player or bt not in S3_TO_S4_BLDG:
                 continue
             s4_ow = s3_to_s4_player[ow]
-            s4_bt = S3_TO_S4_BLDG[bt]
-            bldg_records.append((x, y, s4_bt, s4_ow, gm, g5, s4_player_race[s4_ow]))
-            for dy in range(-1, 2):
-                for dx in range(-1, 2):
-                    nx, ny = x + dx, y + dy
-                    if 0 <= nx < W and 0 <= ny < W:
-                        bldg_tiles.add(ny * W + nx)
+            if bt == 32:
+                s4_bt = pick_coastal_bldg(False, terrains, W, x, y)
+            elif bt == 33:
+                s4_bt = pick_coastal_bldg(True, terrains, W, x, y)
+            else:
+                s4_bt = S3_TO_S4_BLDG[bt]
+            assert s4_bt not in (25, 29, 31, 32), f"Invalid S4 building {s4_bt} in {s3_path}"
+            bldg_records.append([x, y, s4_bt, s4_ow, gm, g5, s4_player_race[s4_ow], ow])
+
+    # Ensure every BUILDING_STORAGEAREA (34) and BUILDING_BARRACKS (24) has an
+    # unblocked S4 ensign tile so CStorageBuildingRole::Init and
+    # CBarrackRole::LogicUpdate always resolve a valid non-zero EcoSectorId.
+    storage_ensign_tiles = set()
+    other_centers = [(r[0], r[1], r[2]) for r in bldg_records]
+    for bi, rec in enumerate(bldg_records):
+        x, y, s4_bt, s4_ow, gm, g5, s3_race, s3_ow = rec
+        if s4_bt in (24, 34):
+            flag_tbl = S4_BARRACKS_FLAG_OFF if s4_bt == 24 else S4_STORAGE_FLAG_OFF
+            fx, fy = flag_tbl.get(s3_race, (5, 8))
+            def _ensign_collides_bldg(ex: int, ey: int) -> bool:
+                for oj, (ox, oy, obt) in enumerate(other_centers):
+                    if oj == bi:
+                        continue
+                    if obt == 34:
+                        if -2 <= ex - ox <= 6 and -1 <= ey - oy <= 8:
+                            return True
+                    elif abs(ex - ox) <= 3 and -3 <= ey - oy <= 4:
+                        return True
+                return False
+
+            tx, ty = x + fx, y + fy
+            if _ensign_collides_bldg(tx, ty):
+                # Nudge building slightly onto nearby owned land so its S4
+                # flag does not overlap an adjacent building's blockPosLines.
+                found = False
+                for rad in range(1, 6):
+                    for dy in range(-rad, rad + 1):
+                        for dx in range(-rad, rad + 1):
+                            if max(abs(dx), abs(dy)) != rad:
+                                continue
+                            nx, ny = x + dx, y + dy
+                            ntx, nty = nx + fx, ny + fy
+                            if not (2 <= nx < W - 2 and 2 <= ny < W - 2 and 2 <= ntx < W - 2 and 2 <= nty < W - 2):
+                                continue
+                            nt = terrains[nty * W + ntx]
+                            if nt <= 0x07 or nt in (0x50, 0x51, 0x80, 0x81, 0x90, 0x91):
+                                continue
+                            if owners[nty * W + ntx] != s3_ow or owners[ny * W + nx] != s3_ow:
+                                continue
+                            if (flags_arr[nty * W + ntx] & 0x01) != 0:
+                                continue
+                            if _ensign_collides_bldg(ntx, nty):
+                                continue
+                            rec[0], rec[1] = nx, ny
+                            other_centers[bi] = (nx, ny, s4_bt)
+                            tx, ty = ntx, nty
+                            found = True
+                            break
+                        if found:
+                            break
+                    if found:
+                        break
+            if 0 <= tx < W and 0 <= ty < W:
+                storage_ensign_tiles.add(ty * W + tx)
+
+        for dy in range(-1, 2):
+            for dx in range(-1, 2):
+                nx, ny = rec[0] + dx, rec[1] + dy
+                if 0 <= nx < W and 0 <= ny < W:
+                    bldg_tiles.add(ny * W + nx)
 
     lsc = bytearray(ntiles * 4)
     obj = bytearray(ntiles * 4)
@@ -1135,7 +1261,7 @@ def convert_one_map(
             t = terrains[idx]
             o = objects[idx]
             ow = owners[idx]
-            fl = flags_arr[idx]
+            fl = 0 if (idx in storage_ensign_tiles) else flags_arr[idx]
             rs = res_arr[idx]
 
             # Gouraud slope shading in low nibble (3..15, 8 = flat)
@@ -1160,9 +1286,11 @@ def convert_one_map(
             lsc[i4 + 2] = hi | shade
             lsc[i4 + 3] = 0x40
 
-            s4_o = 0 if (idx in bldg_tiles) else obj_lut[o]
+            s4_o = 0 if (idx in bldg_tiles or idx in storage_ensign_tiles) else obj_lut[o]
             s4_ow = 0 if t <= 0x08 else owner_lut[ow]
-            s4_fl = (fl & 0x09) | (0x40 if s4_ow else 0)
+            # Note: bit 0x40 in S4 Chunk 6 is FLAG_NO_BUILDING (unbuildable terrain);
+            # never set it on owned land or building placement markers vanish!
+            s4_fl = fl & 0x09
             s4_res = ((res_map.get(rs >> 4, 0) << 4) | (rs & 0x0F)) if (rs & 0x0F) else 0
 
             obj[i4] = s4_o
@@ -1173,7 +1301,7 @@ def convert_one_map(
     # 4. Chunk 8 (Buildings) + overflow tower specialists into Chunk 7
     extra_settlers = []
     bldg_pl = bytearray()
-    for x, y, s4_bt, s4_ow, gm, g5, s3_race in bldg_records:
+    for x, y, s4_bt, s4_ow, gm, g5, s3_race, _s3_ow in bldg_records:
         if s4_bt in S4_MIL_BLDGS:
             sol = [0] * 9
             if gm == 0:

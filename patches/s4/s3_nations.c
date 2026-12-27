@@ -428,11 +428,17 @@ static void s3_gfx_unload_slot(uint32_t mgr, uint32_t slot)
     cpu.last_ret = lr;
 }
 
+static bool s3_want_s3_romans(void)
+{
+    return s3_on() && (s3_campaigns_is_active_map() || patch_on(P_S3_ROMANS));
+}
+
 /* Hot-swap Roman GFX slots 10 (buildings), 20 (settlers), and 30 (vehicles/ships)
- * between Settlers III Romans (during S3 campaigns) and vanilla Settlers IV Romans. */
+ * between Settlers III Romans (during S3 campaigns, or always when s3_romans=1)
+ * and vanilla Settlers IV Romans. */
 static void s3_sync_roman_gfx(void)
 {
-    bool want = s3_on() && s3_campaigns_is_active_map();
+    bool want = s3_want_s3_romans();
     if (want == s3_roman_gfx_active)
         return;
     uint32_t mgr = RD(S3_GFX_MGR_PTR);
@@ -724,8 +730,8 @@ MOD_HOOK(004c7343)
 {
     if (s3_on()) {
         s3_sync_roman_gfx();
-        if (ESI == 0u && s3_campaigns_is_active_map())
-            ESI = 9u; /* 9=S3ROMAN (Settlers III Roman campaign soundtrack) */
+        if (ESI == 0u && s3_want_s3_romans())
+            ESI = 9u; /* 9=S3ROMAN (Settlers III Roman soundtrack) */
         else if (ESI >= 5u && ESI <= 7u)
             ESI += 1u; /* 6=EGYPTIAN, 7=ASIAN, 8=AMAZON (5 is MENU) */
     }
@@ -866,10 +872,17 @@ MOD_REPLACE(004e5390)
     if (s3_on()) {
         uint32_t gt = RD(S3_GAMETYPE_PTR);
         int32_t n = gt ? (int32_t)RD(gt + 0x300u) : 0;
+        bool is_save = gt && (RB(gt + 0x294u) != 0);
+        bool is_sp   = gt && (RB(gt + 0x2acu) != 0);
+        /* Only remap lobby 6/7/8 -> internal 5/6/7 for new non-lobby
+         * singleplayer games (e.g. S3 campaigns whose Chunk 2 uses lobby IDs).
+         * Multiplayer clients receive already-resolved internal IDs (5/6/7)
+         * from the host's 004ce490, and savegames already store internal IDs. */
+        bool need_remap = !s3_races_resolved && is_sp && !is_save;
         for (int32_t i = 0; i < n; i++) {
             uint32_t slot = gt + 0x17cu + (uint32_t)i * 4u;
             uint32_t r = RD(slot);
-            if (!s3_races_resolved && r >= 6u && r <= 8u) {
+            if (need_remap && r >= 6u && r <= 8u) {
                 r -= 1u;
                 WD(slot, r);
             }
@@ -988,6 +1001,65 @@ MOD_REPLACE(0041b9d0)
             WD(ESP + 8u, s3_base_race(r));
     }
     MOD_ORIGINAL(0041b9d0);
+}
+
+/* ============================================================================
+ * 13. CBarrackRole::LogicUpdate (f_0041db60) & Storage EcoSector Guard
+ *     - f_0041db60 (thiscall ret 4, arg0 = CBuilding*) indexes a static [5][10]
+ *       soldier-recruitment recipe table at 0x627b48/0x627c20 by the low race
+ *       nibble of (bldg + 0x20). Map race 5/6/7 to s3_base_race() while
+ *       preserving the owner in the high nibble, then restore after the call.
+ *     - f_0043aed0 (CStorageBuildingRole::RegisterPilesInEcoSector, thiscall
+ *       ret 4) dereferences g_cEcoSectorMgr[ecoSectorId] without a NULL check;
+ *       guard eco == 0 / NULL so an isolated storage area can never fault.
+ * ============================================================================ */
+
+MOD_REPLACE(0041db60)
+{
+    uint32_t bldg = RD(ESP + 4u);
+    uint8_t orig_or = 0;
+    bool swapped = false;
+    if (s3_on() && bldg) {
+        /* Guard against a barracks whose ensign tile has EcoSectorId == 0
+         * (NULL CEcoSector*), which otherwise faults at 0x0041dc95 (NULL+0x358+idx). */
+        uint32_t tile_map = RD(0x00681dfcu);
+        uint32_t map_w = RD(0x006829a8u);
+        if (tile_map && map_w) {
+            uint32_t packed = RD(bldg + 0x4cu);
+            uint32_t ex = packed & 0xffffu;
+            uint32_t ey = (uint32_t)((int32_t)packed >> 16);
+            if (ex < map_w && ey < map_w) {
+                uint32_t eco_tile = RW(tile_map + (ey * map_w + ex) * 2u);
+                uint32_t eco_id = RD(eco_tile * 20u + 0x009040fcu) >> 16;
+                if (eco_id == 0u || RD(0x007798a4u + eco_id * 4u) == 0u) {
+                    MOD_RETURN(4, 0u);
+                    return;
+                }
+            }
+        }
+        orig_or = RB(bldg + 0x20u);
+        uint32_t r = orig_or & 0xfu;
+        if (r >= 5u && r <= 7u) {
+            WB(bldg + 0x20u, (uint8_t)((orig_or & 0xf0u) | (s3_base_race(r) & 0xfu)));
+            swapped = true;
+        }
+    }
+    MOD_ORIGINAL(0041db60);
+    if (swapped)
+        WB(bldg + 0x20u, orig_or);
+}
+
+MOD_REPLACE(0043aed0)
+{
+    if (s3_on()) {
+        uint32_t eco = RD(ESP + 4u);
+        if (eco == 0u || RD(0x007798a4u + eco * 4u) == 0u) {
+            rt_log("s3_nations: skipped storage EcoSector registration (eco=%u)", eco);
+            MOD_RETURN(4, 0u);
+            return;
+        }
+    }
+    MOD_ORIGINAL(0043aed0);
 }
 
 MOD("s3_nations", s3_nations_init);

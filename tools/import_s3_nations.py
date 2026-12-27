@@ -27,12 +27,68 @@ S3_MUS = os.path.join(S3_DATA, "MUSIC")
 S4_ORIG = f"{BASE}/orig"
 S4_UNP = os.environ.get("S4_UNPACKED", f"{BASE}/build/s4_unpacked")
 SCRATCH = os.environ.get("S3_WORK", f"{BASE}/build/s3_work")
-MOD = f"{BASE}/s3_mod"
+MOD = os.environ.get("S3_MOD", f"{BASE}/s3_mod")
 RAW_SPEC = f"{MOD}/raw_specialists"
-ENC = f"{BASE}/build/s4_gfx_enc"
+ENC = f"{BASE}/build/s4_gfx_enc" + (".exe" if os.name == "nt" else "")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s3_dat
+import s4_lib
+
+
+def ensure_s4_unpacked():
+    """Auto-unpack orig/game.lib and orig/gfx.lib into S4_UNP, and build s4_gfx_enc if missing."""
+    os.makedirs(SCRATCH, exist_ok=True)
+    if not os.path.exists(ENC):
+        os.makedirs(os.path.dirname(ENC), exist_ok=True)
+        cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            raise RuntimeError(f"C compiler not found to build {ENC} from tools/s4_gfx_enc.c")
+        print(f"Building {ENC} with {cc} ...")
+        subprocess.run([cc, "-O2", "-o", ENC, f"{BASE}/tools/s4_gfx_enc.c"], check=True)
+    need_game = not os.path.exists(f"{S4_UNP}/GameData/buildingInfo.xml")
+    need_gfx = not os.path.exists(f"{S4_UNP}/Gfx/0.gil")
+    if need_game:
+        print(f"Unpacking {S4_ORIG}/game.lib -> {S4_UNP} ...")
+        s4_lib.S4LibArchive(f"{S4_ORIG}/game.lib").extract_all(S4_UNP)
+    if need_gfx:
+        print(f"Unpacking {S4_ORIG}/gfx.lib -> {S4_UNP} ...")
+        s4_lib.S4LibArchive(f"{S4_ORIG}/gfx.lib").extract_all(S4_UNP)
+
+
+def extract_s4_jobparts():
+    """Extract the 367 S4 jobpart enum names directly from orig/Exe/S4_Main.exe."""
+    exe = open(f"{S4_ORIG}/Exe/S4_Main.exe", "rb").read()
+    pe = struct.unpack_from("<I", exe, 0x3c)[0]
+    nsect = struct.unpack_from("<H", exe, pe + 6)[0]
+    opt = struct.unpack_from("<H", exe, pe + 20)[0]
+    img_base = struct.unpack_from("<I", exe, pe + 24 + 28)[0]
+    sects = []
+    for i in range(nsect):
+        o = pe + 24 + opt + i * 40
+        vsz, rva, rsz, raw = struct.unpack_from("<IIII", exe, o + 8)
+        sects.append((img_base + rva, vsz, raw, rsz))
+
+    def raw_to_va(r):
+        for sva, vsz, raw, rsz in sects:
+            if raw <= r < raw + rsz:
+                return sva + (r - raw)
+        raise ValueError(f"Unmapped raw offset 0x{r:x}")
+
+    def va_to_raw(va):
+        for sva, vsz, raw, rsz in sects:
+            if sva <= va < sva + max(vsz, rsz):
+                return raw + (va - sva)
+        raise ValueError(f"Unmapped VA 0x{va:x}")
+
+    va = raw_to_va(exe.index(b"C_WALK_AGAVE\x00"))
+    p = exe.index(struct.pack("<I", va)) - 20
+    jnames = {}
+    for i in range(367):
+        eid, nva = struct.unpack_from("<II", exe, p + i * 8)
+        nr = va_to_raw(nva)
+        jnames[eid] = exe[nr:exe.index(b"\x00", nr)].decode("latin1")
+    return jnames
 
 
 def r32_table(path):
@@ -371,12 +427,34 @@ CARRIER_GOOD_SEQ = {
 }
 
 
+# S3 Carrier per-direction idle/action sequence base indices in Siedler3_{10,20,30,40}:
+# Each base has 6 per-direction sequences (base + s3_d):
+#   idle1 (21f: look around / hands on hips), idle2 (15f: pebble kick / hair toss),
+#   down  (18f: bend down to pick up or drop good)
+CARRIER_IDLE_BASE = {
+    "roman":  (36, 42, 48),
+    "egypt":  (38, 44, 50),
+    "asian":  (40, 46, 52),
+    "amazon": (36, 42, 48),
+}
+
+
+def s3_walk_frame(fc, s3_d, fr, out_fr=12):
+    """Map (s3_d, fr) into an S3 walk sequence.
+    78-frame S3 sequences (all Amazon carriers/soldiers and several workers) store
+    6x12 walk frames at 0..71 plus 6 dedicated standing/idle frames at 72..77;
+    placing the standing pose at fr==0 gives crisp idle stances in S4 WAIT tasks."""
+    if fc == 78:
+        return (72 + s3_d) if fr == 0 else (s3_d * 12 + int(fr * 12 / out_fr))
+    fpd = max(1, fc // 6)
+    return s3_d * fpd + int(fr * fpd / out_fr)
+
+
 def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id, out_name=None, ref_slot=24):
     """Compile an S4 settler GFX set mirroring ref_slot.*'s exact 67-sil / 367-jil layout!"""
     if out_name is None:
         out_name = str(slot_id)
-    enums = json.load(open(f"{SCRATCH}/s4_enums.json"))
-    jnames = {int(k): v for k, v in enums["jobparts"].items()}
+    jnames = extract_s4_jobparts()
 
     sil24 = r32_table(s4_gfx_path(f"{ref_slot}.sil"))
     jil24 = r32_table(s4_gfx_path(f"{ref_slot}.jil"))
@@ -460,13 +538,12 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 cand = wseq(62 if ("HEAL" in name or "FIGHT" in name or "WORK" in name) else 61)
                 cand_t = cand - t21_off
                 fc = d21.sequence_frame_count("body", cand)
-                fpd = max(1, fc // 6)
                 mf.write(f"PAL {j}\n")
                 for s4_d in range(6):
                     s3_d = (s4_d + 4) % 6
                     mf.write("DIR\n")
                     for fr in range(12):
-                        s3_fr = s3_d * fpd + int(fr * fpd / 12)
+                        s3_fr = s3_walk_frame(fc, s3_d, fr)
                         mf.write(f"FRAME_S3 {dat21_p} {cand} {cand_t} {cand} {s3_fr} 1.5\n")
                 mf.write("ENDPAL\n")
                 continue
@@ -501,13 +578,12 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                         for fr in range(12):
                             mf.write(f"FRAME_S3 {dat22_p} {bseq} {tseq} {sseq} {min(fc - 1, fr * 2)} 1.5\n")
                 else:
-                    fpd = max(1, fc // 6)
                     out_fr = 12
                     for s4_d in range(6):
                         s3_d = (s4_d + 4) % 6
                         mf.write("DIR\n")
                         for fr in range(out_fr):
-                            s3_fr = s3_d * fpd + int(fr * fpd / out_fr)
+                            s3_fr = s3_walk_frame(fc, s3_d, fr, out_fr)
                             mf.write(f"FRAME_S3 {dat22_p} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
                 mf.write("ENDPAL\n")
                 continue
@@ -518,29 +594,50 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 dseq = 15 if ("FULL" in name or "LOAD" in name) else 17
                 dtseq = dseq - 15
                 fc = d06.sequence_frame_count("body", dseq)
-                fpd = max(1, fc // 6)
-                mf.write(f"PAL {j}\n")
-                for s4_d in range(6):
-                    s3_d = (s4_d + 4) % 6
-                    mf.write("DIR\n")
-                    for fr in range(min(12, fpd)):
-                        mf.write(f"FRAME_S3 {d06_p} {dseq} {dtseq} {dtseq} {s3_d * fpd + fr} 1.45\n")
-                mf.write("ENDPAL\n")
-                continue
-
-            # 4. Carriers carrying goods (C_WALK_*)
-            if name.startswith("C_WALK_"):
-                stats["carrier"] += 1
-                good = name[7:]
-                cseq = cgoods.get(good, 0)
-                fc = d20.sequence_frame_count("body", cseq)
-                fpd = max(1, fc // 6)
                 mf.write(f"PAL {j}\n")
                 for s4_d in range(6):
                     s3_d = (s4_d + 4) % 6
                     mf.write("DIR\n")
                     for fr in range(12):
-                        s3_fr = s3_d * fpd + int(fr * fpd / 12)
+                        s3_fr = s3_walk_frame(fc, s3_d, fr)
+                        mf.write(f"FRAME_S3 {d06_p} {dseq} {dtseq} {dtseq} {s3_fr} 1.45\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 4a. Authentic S3 Carrier Idle, Strike & Pickup/Drop animations (all 4 nations!)
+            if name in ("C_IDLE1", "C_IDLE2", "C_IDLE3", "C_STRIKE1", "C_STRIKE2") or name.startswith("C_DOWN"):
+                stats["carrier"] += 1
+                i1_base, i2_base, dn_base = CARRIER_IDLE_BASE[nation]
+                if name.startswith("C_DOWN"):
+                    base_seq = dn_base
+                elif name == "C_IDLE2":
+                    base_seq = i2_base
+                else:
+                    base_seq = i1_base
+                mf.write(f"PAL {j}\n")
+                for s4_d in range(6):
+                    s3_d = (s4_d + 4) % 6
+                    cseq = base_seq + s3_d
+                    fc = d20.sequence_frame_count("body", cseq)
+                    mf.write("DIR\n")
+                    for fr in range(12):
+                        s3_fr = min(fc - 1, int(fr * fc / 12))
+                        mf.write(f"FRAME_S3 {dat20_p} {cseq} {cseq} {cseq} {s3_fr} 1.5\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 4b. Carriers carrying goods (C_WALK_*)
+            if name.startswith("C_WALK_"):
+                stats["carrier"] += 1
+                good = name[7:]
+                cseq = cgoods.get(good, 0)
+                fc = d20.sequence_frame_count("body", cseq)
+                mf.write(f"PAL {j}\n")
+                for s4_d in range(6):
+                    s3_d = (s4_d + 4) % 6
+                    mf.write("DIR\n")
+                    for fr in range(12):
+                        s3_fr = s3_walk_frame(fc, s3_d, fr)
                         mf.write(f"FRAME_S3 {dat20_p} {cseq} {cseq} {cseq} {s3_fr} 1.5\n")
                 mf.write("ENDPAL\n")
                 continue
@@ -559,8 +656,21 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                     ("D_", 7), ("B_", 0), ("F_", 12), ("W_", 47), ("M_", 28),
                     ("S_", 15), ("V_", 55), ("P_", 64), ("G_", 65),
                 ]
+            elif nation == "amazon":
+                # Verified against amz_workers.png (84 w_seqs in siedler3_41)
+                worker_idx_map = [
+                    ("SME_", 25), ("SYW_", 60), ("SFF_", 74), ("SOM_", 75), ("SW_", 1),
+                    ("ST_", 7), ("SA_", 15), ("WC_", 10), ("FG_", 38), ("FA_", 49),
+                    ("FI_", 40), ("MI_", 18), ("MM_", 75), ("BA_", 43), ("BU_", 33),
+                    ("BK_", 74), ("HE_", 63), ("CO_", 18), ("AM_", 67), ("VM_", 60),
+                    ("AF_", 74), ("TM_", 75), ("PR_", 63), ("TH_", 78), ("GA_", 37),
+                    ("LS_", 0), ("TS_", 15), ("DG_", 83), ("MF_", 30), ("SHM_", 63),
+                    ("SS_", 83), ("MCM_", 15),
+                    ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 54), ("M_", 30),
+                    ("S_", 15), ("V_", 74), ("P_", 83), ("G_", 82),
+                ]
             else:
-                # Indices into w_seqs verified from egypt_21.png / amazon_41.png
+                # Indices into w_seqs verified from egypt_21.png / asian_31.png
                 worker_idx_map = [
                     ("SME_", 47), ("SYW_", 0), ("SFF_", 55), ("SOM_", 56), ("SW_", 0),
                     ("ST_", 12), ("SA_", 63), ("WC_", 3), ("FG_", 25), ("FA_", 27),
@@ -591,13 +701,12 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
             else:
                 stats["fallback"] += 1
 
-            fpd = max(1, fc // 6)
             mf.write(f"PAL {j}\n")
             for s4_d in range(6):
                 s3_d = (s4_d + 4) % 6
                 mf.write("DIR\n")
                 for fr in range(12):
-                    s3_fr = s3_d * fpd + int(fr * fpd / 12)
+                    s3_fr = s3_walk_frame(fc, s3_d, fr)
                     mf.write(f"FRAME_S3 {use_dat} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
             mf.write("ENDPAL\n")
         mf.write("ENDSET\n")
@@ -1159,6 +1268,7 @@ def generate_configs_and_xmls():
 
 def main():
     os.makedirs(f"{MOD}/Gfx", exist_ok=True)
+    ensure_s4_unpacked()
     only = set(sys.argv[1:])
     run_all = not only
 

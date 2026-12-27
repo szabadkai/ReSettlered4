@@ -21,6 +21,7 @@ typedef enum {
     P_MAP_UNDER_PANEL,
     P_SHARP_SCALING,
     P_S3_NATIONS,
+    P_S3_ROMANS,
 #ifdef __ANDROID__
     P_SPEED_BUTTON,
 #endif
@@ -93,6 +94,9 @@ static const PatchDef patch_defs[P_COUNT] = {
     /* Settlers III nations (Egyptians, Asians, Amazons) loaded from s3_mod/ overlay
      * (patches/s4/s3_nations.c) */
     [P_S3_NATIONS] = {"s3_nations", 1, PATCH_COMFORT, true},
+    /* Use Settlers III Roman graphics, HUD icons, and music outside S3 campaigns too
+     * (skirmish and vanilla maps; off = S3 campaigns only) */
+    [P_S3_ROMANS] = {"s3_romans", 0, PATCH_COMFORT},
 #ifdef __ANDROID__
     /* a button over the map's top right corner presses the game's speed keys and F12
      * (android/app/hud.c, patches/s4/speed.c) */

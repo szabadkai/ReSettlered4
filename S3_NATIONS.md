@@ -34,7 +34,7 @@ Each mission includes:
 - Full terrain, elevation, rivers, resources, trees, stones, ruins, starting buildings, settlers, vehicles, and piles converted from the original Settlers III `.map` chunks into native S4 map format (`s3_mod/Map/Campaign/s3_<code%02d>.map`).
 - Real Settlers III isometric diamond map preview rendered directly on the Briefing screen (`Dlg 10`), complete with colored player starting-position markers.
 - Authentic Settlers III sprites for **all four S3 tribes** across the S3 campaigns — including hot-swapping Roman buildings (`bldg_s3roman.*`), settlers/soldiers/priests (`sett_s3roman.*`), ships/catapults (`veh_s3roman.*`), and HUD building icons (`hud_s3roman.*`) onto slots `10/20/30/9` during S3 campaigns, while automatically restoring vanilla Settlers IV Roman graphics for vanilla S4 games.
-- Localized English and German briefings, mission objectives, tips (toggled via the Tips button), mission titles (with hover tooltips for truncated titles), S3 briefing voiceovers (`s3_mod/Snd/s3_brief_*.mp3`), and all 13 authentic Settlers III in-game soundtrack tracks (including the S3 Roman score for S3 Roman campaign missions while keeping vanilla S4 Roman music for vanilla S4 games).
+- Localized English and German briefings, mission objectives, tips (toggled via the Tips button), mission titles (with hover tooltips for truncated titles), S3 briefing voiceovers (`s3_mod/Snd/Campaign/s3_<code%02d>.mp3`), and all 13 authentic Settlers III in-game soundtrack tracks (including the S3 Roman score for S3 Roman campaign missions while keeping vanilla S4 Roman music for vanilla S4 games).
 - Generated Lua mission scripts implementing each mission's victory and defeat conditions (building/settler/goods targets, territory control, time limits, enemy elimination, and victory progression).
 
 ## Launching the Game
@@ -46,25 +46,20 @@ From the repository root:
 ```
 
 - **Playing S3 Campaigns**: Click **S3 Campaigns** on the Main Menu (pass `--set s3_unlock_all=1` to unlock every mission immediately).
-- **Selecting an S3 nation in Skirmish**: Go to **Single Player → Free Map → Multi Maps** (unlocked race selection) and cycle the **Race** selector in the Game Settings lobby. Egyptians (Pharaoh Nemes crest), Asians (Samurai Kabuto crest), and Amazons (Amazon Winged Tiara crest) appear in the race cycle and in the Random (`?`) pool.
+- **Selecting an S3 nation in Skirmish**: Go to **Single Player → Free Map → Multi Maps** (unlocked race selection) and cycle the **Race** selector in the Game Settings lobby. Egyptians (Pharaoh Nemes crest), Asians (Samurai Kabuto crest), and Amazons (Amazon Winged Tiara crest) appear in the race cycle and in the Random (`?`) pool. To also use **Settlers III Romans** (buildings, settlers, ships, HUD icons, and music) in skirmish and vanilla games instead of only S3 campaigns, enable **Settlers III Romans everywhere** in the launcher's Patches page or pass `--set s3_romans=1`.
 - **Toggling the mod off**: Disable **Settlers III Nations** in the launcher's Patches page or pass `--set s3_nations=0` to revert cleanly to stock Settlers IV Gold (`orig/` is never modified, and **S3 Campaigns** is automatically hidden).
 
 ## Regenerating Assets (`s3_mod/`)
 
-`orig/` and `s3_mod/` are git-ignored and generated locally from your GOG Settlers IV Gold installer and local Settlers III assets:
+`orig/` and `s3_mod/` are git-ignored and generated locally from your GOG Settlers IV Gold install (`orig/`) and Settlers III assets (`S3_DATA`, defaulting to `../ReSettlered3/game_data`):
 
 ```bash
-# 1. Build the S4 GFX encoder
-cc -O2 -Wall tools/s4_gfx_enc.c -o build/s4_gfx_enc -lm
-
-# 2. (Optional) Regenerate bespoke specialist sprites & lobby helmet crests
-python3 tools/gen_specialists.py
-
-# 3. Compile all S3 buildings, settlers, vehicles, HUD icons, MP3 soundtracks & S4 XMLs into s3_mod/
+# 1. Compile all S3 buildings, settlers, vehicles, HUD icons, S3 Romans, MP3 soundtracks & S4 XMLs into s3_mod/
+#    (automatically builds build/s4_gfx_enc, unpacks orig/game.lib & orig/gfx.lib, and extracts S4 enums)
 python3 tools/import_s3_nations.py
 # Selective rebuild flags are also supported: --buildings --settlers --vehicles --hud --s3roman --music --configs
 
-# 4. Convert all 72 S3 campaign maps, Lua scripts, localized briefings/tips & voiceovers into s3_mod/
+# 2. Convert all 72 S3 campaign maps, Lua scripts, localized briefings/tips & voiceovers into s3_mod/
 python3 tools/import_s3_campaigns.py
 ```
 
