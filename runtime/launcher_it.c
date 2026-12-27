@@ -113,6 +113,10 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_MIDDLE_SCROLL] = "Il tasto centrale afferra la mappa",
     [T_PATCH_MIDDLE_SCROLL_HINT] = "Il tasto centrale funziona come il destro: afferra "
         "la mappa e trascinandolo si scorre.",
+    [T_PATCH_TRACKPAD_SCROLL] = "Lo scorrimento a due dita muove la mappa",
+    [T_PATCH_TRACKPAD_SCROLL_HINT] = "Scorrere con due dita su un trackpad o touchpad "
+        "sposta la mappa in ogni direzione; lo zoom funziona pizzicando o con Ctrl/Cmd e "
+        "scorrimento. Menu, elenchi e pannello laterale scorrono come al solito.",
     [T_PATCH_SKIP_INTRO] = "Salta l'intro",
     [T_PATCH_SKIP_INTRO_HINT] = "Nessun logo Ubisoft o Blue Byte e nessun filmato iniziale: "
         "il gioco parte dal menu principale.",
@@ -136,6 +140,9 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_SHARP_SCALING_HINT] = "Oltre il 100 %, ogni pixel dell'interfaccia cresce allo "
         "stesso modo, sfumato solo dove due pixel si toccano. Se disattivato, alcune righe "
         "e colonne si raddoppiano e altre no.",
+    [T_PATCH_S3_NATIONS] = "Popoli di Settlers III (Egizi, Asiatici, Amazzoni)",
+    [T_PATCH_S3_NATIONS_HINT] = "Aggiunge Egizi, Asiatici e Amazzoni da The Settlers III "
+        "con unità speciali, icone e musica dalla cartella s3_mod.",
     [T_PATCH_SPEED_BUTTON] = "Pulsante velocità",
     [T_PATCH_SPEED_BUTTON_HINT] = "Un pulsante in alto a destra sulla mappa, solo in partita. "
         "Un tocco passa tra le velocità 1x, 1,5x e 2x (l'1, il 2 e il 3 del tastierino numerico); "

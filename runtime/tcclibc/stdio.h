@@ -4,9 +4,15 @@
 #include <stdarg.h>
 typedef struct FILE FILE;
 #define EOF (-1)
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
 FILE *fopen(const char *, const char *);
 int fclose(FILE *);
 int fflush(FILE *);
+int fseek(FILE *, long, int);
+long ftell(FILE *);
+void rewind(FILE *);
 int fprintf(FILE *, const char *, ...);
 int fscanf(FILE *, const char *, ...);
 char *fgets(char *, int, FILE *);

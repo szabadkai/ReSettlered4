@@ -163,7 +163,13 @@ _Noreturn void run_entry(void);
 
 /* vfs.c: guest paths to host paths */
 const char *vfs_cwd(void);
-/* the host file for a guest path: user folder first, then game folder */
+/* optional read-only mod overlay searched between user_dir and game_dir,
+ * plus active HUD race for redirecting Gfx/9, 39, 29 to S3 HUD sprites */
+void vfs_set_mod_dir(const char *dir);
+void vfs_set_hud_race(int race);
+void vfs_set_veh_amazon_redirect(bool on);
+void vfs_set_s3_roman_gfx(bool on);
+/* the host file for a guest path: user folder first, then mod overlay, then game folder */
 bool vfs_lookup(const char *guest, char *host, size_t n);
 /* the same in the game folder only, past what the user folder holds */
 bool vfs_lookup_game(const char *guest, char *host, size_t n);
@@ -322,6 +328,8 @@ bool video_has_window_modes(void);
  * drag holds the left button instead of scrolling the map */
 void video_gui_test(bool (*on_gui)(int x, int y));
 bool video_on_gui(int x, int y);
+/* pending 2D map pan in display mode pixels from trackpad two-finger swipe */
+bool video_take_pan(int *dx, int *dy);
 /* patches/s4/speed.c tells the game's speed value (1 to 3 by the number pad), -1 while no map
  * runs, for Android's speed button */
 void video_speed_source(int (*speed)(void));
@@ -354,6 +362,7 @@ void video_window_icon(struct SDL_Window *w);
 void video_add_click(unsigned ms, int x, int y);
 void video_add_drag(unsigned ms, int x, int y, int dx, int dy);
 void video_add_wheel(unsigned ms, int x, int y, int notches);
+void video_add_wheel_2d(unsigned ms, int x, int y, float fx, float fy);
 /* --type MS:TEXT: scripted typing for tests, '|' is Enter */
 void video_add_typing(unsigned ms, const char *text);
 

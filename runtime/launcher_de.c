@@ -115,6 +115,10 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_MIDDLE_SCROLL] = "Mittlere Maustaste greift die Karte",
     [T_PATCH_MIDDLE_SCROLL_HINT] = "Die mittlere Maustaste wirkt wie die rechte: Sie "
         "greift die Karte, und Ziehen scrollt.",
+    [T_PATCH_TRACKPAD_SCROLL] = "Zwei-Finger-Wischen scrollt die Karte",
+    [T_PATCH_TRACKPAD_SCROLL_HINT] = "Wischen mit zwei Fingern auf einem Trackpad oder Touchpad "
+        "verschiebt die Karte in alle Richtungen; Zoomen geht per Pinch oder mit Strg/Cmd und "
+        "Scrollen. Menüs, Listen und die Seitenleiste scrollen weiter wie gewohnt.",
     [T_PATCH_SKIP_INTRO] = "Intro überspringen",
     [T_PATCH_SKIP_INTRO_HINT] = "Keine Logos von Ubisoft und Blue Byte, kein Vorspann: "
         "Das Spiel startet im Hauptmenü.",
@@ -139,6 +143,9 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_SHARP_SCALING_HINT] = "Ist die Oberfläche größer als 100 %, wird jedes Pixel "
         "gleich groß, weich nur dort, wo zwei Pixel aneinanderstoßen. Aus verdoppeln sich manche "
         "Zeilen und Spalten und andere nicht.",
+    [T_PATCH_S3_NATIONS] = "Siedler-III-Völker (Ägypter, Asiaten, Amazonen)",
+    [T_PATCH_S3_NATIONS_HINT] = "Fügt Ägypter, Asiaten und Amazonen aus Die Siedler III "
+        "samt eigenen Spezialeinheiten, Symbolen und Musik aus dem s3_mod-Ordner hinzu.",
     [T_PATCH_SPEED_BUTTON] = "Tempo-Knopf",
     [T_PATCH_SPEED_BUTTON_HINT] = "Ein Knopf oben rechts über der Karte, nur im Spiel. Tippen "
         "schaltet das Spieltempo 1x, 1,5x und 2x weiter (die 1, 2 und 3 des Ziffernblocks); "

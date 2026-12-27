@@ -10,8 +10,76 @@
 #include "rt.h"
 
 static char cwd[640] = GUEST_ROOT "\\Exe";
+static char mod_dir[VFS_HOST_MAX];
+static int hud_race = -1;
+static bool veh_amazon_redirect;
+static bool s3_roman_gfx;
 
 const char *vfs_cwd(void) { return cwd; }
+
+void vfs_set_mod_dir(const char *dir)
+{
+    if (dir && dir[0])
+        snprintf(mod_dir, sizeof mod_dir, "%s", dir);
+    else
+        mod_dir[0] = 0;
+}
+
+void vfs_set_hud_race(int race)
+{
+    hud_race = race;
+}
+
+void vfs_set_veh_amazon_redirect(bool on)
+{
+    veh_amazon_redirect = on;
+}
+
+void vfs_set_s3_roman_gfx(bool on)
+{
+    s3_roman_gfx = on;
+}
+
+/* Redirect vanilla HUD GFX files (Gfx/9.*, Gfx/39.*, Gfx/29.*) to S3 nation
+ * HUD sprite sets, temporarily redirect Gfx/35.* -> Gfx/veh_amazon.* ONLY
+ * while CGfxManager loads slot 35, and redirect Roman GFX sets (Gfx/10.*, 20.*,
+ * 30.*, and 9.* when local player is Roman) to Settlers III Romans during S3 campaigns. */
+static bool rewrite_hud_rel(const char *rel, char *out, size_t n)
+{
+    if (!mod_dir[0])
+        return false;
+    if (veh_amazon_redirect && strncasecmp(rel, "gfx/35.", 7) == 0) {
+        int len = snprintf(out, n, "Gfx/veh_amazon.%s", rel + 7);
+        return len > 0 && (size_t)len < n;
+    }
+    if (s3_roman_gfx) {
+        if (strncasecmp(rel, "gfx/10.", 7) == 0) {
+            int len = snprintf(out, n, "Gfx/bldg_s3roman.%s", rel + 7);
+            return len > 0 && (size_t)len < n;
+        }
+        if (strncasecmp(rel, "gfx/20.", 7) == 0) {
+            int len = snprintf(out, n, "Gfx/sett_s3roman.%s", rel + 7);
+            return len > 0 && (size_t)len < n;
+        }
+        if (strncasecmp(rel, "gfx/30.", 7) == 0) {
+            int len = snprintf(out, n, "Gfx/veh_s3roman.%s", rel + 7);
+            return len > 0 && (size_t)len < n;
+        }
+        if (hud_race == 0 && strncasecmp(rel, "gfx/9.", 6) == 0) {
+            int len = snprintf(out, n, "Gfx/hud_s3roman.%s", rel + 6);
+            return len > 0 && (size_t)len < n;
+        }
+    }
+    if (hud_race < 5 || hud_race > 7)
+        return false;
+    const char *prefix = hud_race == 5 ? "gfx/9." : hud_race == 6 ? "gfx/39." : "gfx/29.";
+    const char *target = hud_race == 5 ? "Gfx/hud_egypt." : hud_race == 6 ? "Gfx/hud_asian." : "Gfx/hud_amazon.";
+    size_t plen = strlen(prefix);
+    if (strncasecmp(rel, prefix, plen) != 0)
+        return false;
+    int len = snprintf(out, n, "%s%s", target, rel + plen);
+    return len > 0 && (size_t)len < n;
+}
 
 /* rel below the root, with '/' separators, in the host's encoding, or NULL if
  * outside it */
@@ -94,11 +162,18 @@ static bool match_path(const char *dir, const char *rel, char *out, size_t n)
 
 bool vfs_lookup(const char *guest, char *host, size_t n)
 {
-    char rel[1200];
+    char rel[1200], hud_rel[1200];
     if (!guest_rel(guest, rel, sizeof rel))
         return false;
+    if (rewrite_hud_rel(rel, hud_rel, sizeof hud_rel) &&
+        strlen(mod_dir) + strlen(hud_rel) + 1 < n &&
+        match_path(mod_dir, hud_rel, host, n))
+        return true;
     if (opt.user_dir && strlen(opt.user_dir) + strlen(rel) + 1 < n &&
         match_path(opt.user_dir, rel, host, n))
+        return true;
+    if (mod_dir[0] && strlen(mod_dir) + strlen(rel) + 1 < n &&
+        match_path(mod_dir, rel, host, n))
         return true;
     return opt.game_dir && strlen(opt.game_dir) + strlen(rel) + 1 < n &&
            match_path(opt.game_dir, rel, host, n);
@@ -106,9 +181,18 @@ bool vfs_lookup(const char *guest, char *host, size_t n)
 
 bool vfs_lookup_game(const char *guest, char *host, size_t n)
 {
-    char rel[1200];
-    return guest_rel(guest, rel, sizeof rel) && opt.game_dir &&
-           strlen(opt.game_dir) + strlen(rel) + 1 < n && match_path(opt.game_dir, rel, host, n);
+    char rel[1200], hud_rel[1200];
+    if (!guest_rel(guest, rel, sizeof rel))
+        return false;
+    if (rewrite_hud_rel(rel, hud_rel, sizeof hud_rel) &&
+        strlen(mod_dir) + strlen(hud_rel) + 1 < n &&
+        match_path(mod_dir, hud_rel, host, n))
+        return true;
+    if (mod_dir[0] && strlen(mod_dir) + strlen(rel) + 1 < n &&
+        match_path(mod_dir, rel, host, n))
+        return true;
+    return opt.game_dir && strlen(opt.game_dir) + strlen(rel) + 1 < n &&
+           match_path(opt.game_dir, rel, host, n);
 }
 
 static void make_dirs(char *path)
@@ -226,6 +310,9 @@ size_t vfs_find(const char *guest_pattern, char ***names, char *guest_dir, size_
         return 0;
     if (opt.user_dir && strlen(opt.user_dir) + strlen(rel) + 1 < sizeof host &&
         match_path(opt.user_dir, rel, host, sizeof host))
+        list_into(host, pat, names, &n);
+    if (mod_dir[0] && strlen(mod_dir) + strlen(rel) + 1 < sizeof host &&
+        match_path(mod_dir, rel, host, sizeof host))
         list_into(host, pat, names, &n);
     if (opt.game_dir && strlen(opt.game_dir) + strlen(rel) + 1 < sizeof host &&
         match_path(opt.game_dir, rel, host, sizeof host))

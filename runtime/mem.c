@@ -67,6 +67,9 @@ void mem_init(void)
     /* the native function addresses are only ever called, but guest code
      * may read them (GetProcAddress results, data imports) */
     mem_commit(NATIVE_LO - 0x10000, 0u - (NATIVE_LO - 0x10000));
+    /* expanded [8]-race tables for Settlers III nations (recomp/codegen.c) */
+    mem_commit(0x05000000u, 0x00120000u);
+    memset(MEM_PTR(0x05000000u), 0, 0x00120000u);
 }
 
 uint32_t region_alloc(uint32_t want_base, uint32_t size)

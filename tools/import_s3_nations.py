@@ -1,0 +1,1234 @@
+#!/usr/bin/env python3
+"""
+Master S3 -> S4 Nations Asset & Config Compiler.
+Generates the entire `s3_mod/` overlay directory (leaving `orig/` 100% untouched):
+  - Buildings:  Gfx/15.* (Egyptians), Gfx/16.* (Asians), Gfx/17.* (Amazons)
+  - Settlers:   Gfx/25.* (Egyptians), Gfx/26.* (Asians), Gfx/27.* (Amazons)
+  - Vehicles:   Gfx/33.* (Egyptians), Gfx/38.* (Asians), Gfx/35.* (Amazons)
+  - Lobby GFX:  Gfx/0.*  (appends 334=Egypt, 335=Asian, 336=Amazon 30x24 helmets)
+  - HUD GFX:    Gfx/hud_egyptian.*, Gfx/hud_asian.*, Gfx/hud_amazon.*
+  - Music:      Snd/s3_{egypt,asian,amazon}_01..03.mp3
+  - Config/XML: GameData/{buildingInfo,SettlerValues,jobInfo,VehicleInfo}.xml,
+                Config/{Magic,SoundTracks}.cfg, Script/Internal/StartResources.txt,
+                Txt/s4_texts.dat0
+"""
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+S3_DATA = os.environ.get("S3_DATA", os.path.join(os.path.dirname(BASE), "ReSettlered3", "game_data"))
+S3_GFX = os.path.join(S3_DATA, "GFX")
+S3_MUS = os.path.join(S3_DATA, "MUSIC")
+S4_ORIG = f"{BASE}/orig"
+S4_UNP = os.environ.get("S4_UNPACKED", f"{BASE}/build/s4_unpacked")
+SCRATCH = os.environ.get("S3_WORK", f"{BASE}/build/s3_work")
+MOD = f"{BASE}/s3_mod"
+RAW_SPEC = f"{MOD}/raw_specialists"
+ENC = f"{BASE}/build/s4_gfx_enc"
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import s3_dat
+
+
+def r32_table(path):
+    b = open(path, "rb").read()
+    return struct.unpack_from(f"<{(len(b) - 20) // 4}I", b, 20)
+
+
+def s4_gfx_path(name):
+    p = f"{S4_ORIG}/Gfx/{name}"
+    return p if os.path.exists(p) else f"{S4_UNP}/Gfx/{name}"
+
+
+# ---------------- 1. Building Mappings (S4 Building ID 0..82 -> S3_x3 seq) ----------------
+# Verified visually against egypt_bldgs.png, asian_bldgs.png, amazon_bldgs.png!
+EGYPT_BLDG_MAP = {
+    1: 0,   # WOODCUTTERHUT
+    2: 1,   # FORESTERHUT
+    3: 7,   # SAWMILL
+    4: 3,   # STONECUTTERHUT
+    5: 24,  # WATERWORKHUT
+    6: 20,  # FISHERHUT
+    7: 0,   # HUNTERHUT (rustic hut)
+    8: 26,  # SLAUGHTERHOUSE
+    9: 21,  # MILL
+    10: 23, # BAKERY
+    11: 19, # GRAINFARM
+    12: 25, # ANIMALRANCH
+    13: 35, # DONKEYRANCH
+    14: 3,  # STONEMINE
+    15: 5,  # IRONMINE
+    16: 6,  # GOLDMINE
+    17: 4,  # COALMINE
+    18: 4,  # SULFURMINE
+    19: 8,  # SMELTGOLD
+    20: 9,  # SMELTIRON
+    21: 10, # TOOLSMITH
+    22: 11, # WEAPONSMITH
+    23: 34, # VEHICLEHALL
+    24: 33, # BARRACKS
+    25: 4,  # CHARCOALMAKER
+    26: 33, # TRAININGCENTER
+    27: 30, # HEALERHUT
+    28: 34, # AMMOMAKERHUT
+    29: 34, # GUNPOWDERMAKERHUT
+    30: 1,  # LANDSCAPEMAKERHUT
+    31: 46, # SHIPYARD
+    32: 45, # PORT
+    33: 28, # MARKETPLACE
+    34: 12, # STORAGEAREA
+    35: 27, # VINYARD -> Egyptian Brewery!
+    36: 19, # AGAVEFARMERHUT
+    37: 27, # TEQUILAMAKERHUT
+    38: 19, # BEEKEEPERHUT
+    39: 27, # MEADMAKERHUT
+    40: 16, # RESIDENCESMALL (Pyramid!)
+    41: 17, # RESIDENCEMEDIUM
+    42: 18, # RESIDENCEBIG
+    43: 29, # SMALLTEMPLE
+    44: 31, # BIGTEMPLE
+    45: 2,  # LOOKOUTTOWER
+    46: 13, # GUARDTOWERSMALL
+    47: 14, # GUARDTOWERBIG
+    48: 15, # CASTLE
+    51: 15, # FORTRESS
+    52: 45, 53: 45, 54: 45, 55: 45, 56: 45, 57: 45, # PORTA..F
+    58: 46, 59: 46, 60: 46, 61: 46, 62: 46, 63: 46, # SHIPYARDA..F
+    64: 32, 65: 32, 66: 32, 67: 32, 68: 32, 69: 32, # EYECATCHERS (Sphinx!)
+    70: 32, 71: 32, 72: 32, 73: 32, 74: 32, 75: 32,
+    76: 46, 77: 46, 78: 45, 79: 45, # SHIPYARDG/H, PORTG/H
+    80: 31, 81: 27, 82: 19,
+}
+
+ASIAN_BLDG_MAP = {
+    1: 0,   # WOODCUTTERHUT
+    2: 2,   # FORESTERHUT
+    3: 36,  # SAWMILL
+    4: 3,   # STONECUTTERHUT
+    5: 26,  # WATERWORKHUT
+    6: 25,  # FISHERHUT
+    7: 0,   # HUNTERHUT
+    8: 28,  # SLAUGHTERHOUSE
+    9: 20,  # MILL
+    10: 24, # BAKERY
+    11: 18, # GRAINFARM
+    12: 27, # ANIMALRANCH
+    13: 35, # DONKEYRANCH
+    14: 3,  # STONEMINE
+    15: 5,  # IRONMINE
+    16: 23, # GOLDMINE
+    17: 4,  # COALMINE
+    18: 23, # SULFURMINE
+    19: 6,  # SMELTGOLD
+    20: 7,  # SMELTIRON
+    21: 8,  # TOOLSMITH
+    22: 9,  # WEAPONSMITH
+    23: 37, # VEHICLEHALL
+    24: 34, # BARRACKS
+    25: 29, # CHARCOALMAKER
+    26: 34, # TRAININGCENTER
+    27: 30, # HEALERHUT
+    28: 29, # AMMOMAKERHUT (Charcoal/Powder works!)
+    29: 29, # GUNPOWDERMAKERHUT
+    30: 2,  # LANDSCAPEMAKERHUT
+    31: 48, # SHIPYARD
+    32: 47, # PORT
+    33: 31, # MARKETPLACE
+    34: 10, # STORAGEAREA
+    35: 22, # VINYARD
+    36: 19, # AGAVEFARMERHUT
+    37: 22, # TEQUILAMAKERHUT
+    38: 19, # BEEKEEPERHUT
+    39: 22, # MEADMAKERHUT
+    40: 14, # RESIDENCESMALL
+    41: 15, # RESIDENCEMEDIUM
+    42: 16, # RESIDENCEBIG
+    43: 32, # SMALLTEMPLE (Pagoda!)
+    44: 33, # BIGTEMPLE (Golden Dragon Pagoda!)
+    45: 1,  # LOOKOUTTOWER
+    46: 11, # GUARDTOWERSMALL
+    47: 12, # GUARDTOWERBIG
+    48: 13, # CASTLE
+    51: 13, # FORTRESS
+    52: 47, 53: 47, 54: 47, 55: 47, 56: 47, 57: 47,
+    58: 48, 59: 48, 60: 48, 61: 48, 62: 48, 63: 48,
+    64: 33, 65: 32, 66: 33, 67: 32, 68: 33, 69: 32,
+    70: 33, 71: 32, 72: 33, 73: 32, 74: 33, 75: 32,
+    76: 48, 77: 48, 78: 47, 79: 47,
+    80: 33,
+    81: 22, # SUNFLOWEROILMAKERHUT -> Asian Rice Distillery!
+    82: 19, # SUNFLOWERFARMERHUT   -> Asian Rice Farm!
+}
+
+AMAZON_BLDG_MAP = {
+    1: 1,   # WOODCUTTERHUT
+    2: 5,   # FORESTERHUT
+    3: 2,   # SAWMILL
+    4: 6,   # STONECUTTERHUT
+    5: 18,  # WATERWORKHUT
+    6: 27,  # FISHERHUT
+    7: 1,   # HUNTERHUT
+    8: 26,  # SLAUGHTERHOUSE
+    9: 19,  # MILL
+    10: 12, # BAKERY
+    11: 11, # GRAINFARM
+    12: 25, # ANIMALRANCH
+    13: 37, # DONKEYRANCH
+    14: 6,  # STONEMINE
+    15: 29, # IRONMINE
+    16: 30, # GOLDMINE
+    17: 28, # COALMINE
+    18: 31, # SULFURMINE
+    19: 13, # SMELTGOLD
+    20: 14, # SMELTIRON
+    21: 15, # TOOLSMITH
+    22: 16, # WEAPONSMITH
+    23: 36, # VEHICLEHALL (Amazon Observatory/Workshop!)
+    24: 32, # BARRACKS
+    25: 28, # CHARCOALMAKER
+    26: 32, # TRAININGCENTER
+    27: 38, # HEALERHUT
+    28: 4,  # AMMOMAKERHUT
+    29: 4,  # GUNPOWDERMAKERHUT (Amazon Alchemist Lab!)
+    30: 5,  # LANDSCAPEMAKERHUT
+    31: 47, # SHIPYARD
+    32: 48, # PORT
+    33: 33, # MARKETPLACE
+    34: 17, # STORAGEAREA
+    35: 4,  # VINYARD
+    36: 3,  # AGAVEFARMERHUT  -> Amazon Apiary (Beekeeper)!
+    37: 4,  # TEQUILAMAKERHUT -> Amazon Meadery / Alchemist!
+    38: 3,  # BEEKEEPERHUT
+    39: 4,  # MEADMAKERHUT
+    40: 8,  # RESIDENCESMALL
+    41: 9,  # RESIDENCEMEDIUM
+    42: 10, # RESIDENCEBIG
+    43: 34, # SMALLTEMPLE
+    44: 35, # BIGTEMPLE
+    45: 0,  # LOOKOUTTOWER
+    46: 7,  # GUARDTOWERSMALL
+    47: 22, # GUARDTOWERBIG
+    48: 21, # CASTLE
+    51: 23, # FORTRESS
+    52: 48, 53: 48, 54: 48, 55: 48, 56: 48, 57: 48,
+    58: 47, 59: 47, 60: 47, 61: 47, 62: 47, 63: 47,
+    64: 24, 65: 35, 66: 24, 67: 35, 68: 24, 69: 35,
+    70: 24, 71: 35, 72: 24, 73: 35, 74: 24, 75: 35,
+    76: 47, 77: 47, 78: 48, 79: 48,
+    80: 36, 81: 4, 82: 3,
+}
+
+
+ROMAN_BLDG_MAP = {
+    1: 0,   # WOODCUTTERHUT
+    2: 7,   # FORESTERHUT
+    3: 1,   # SAWMILL
+    4: 3,   # STONECUTTERHUT
+    5: 19,  # WATERWORKHUT
+    6: 22,  # FISHERHUT
+    7: 0,   # HUNTERHUT (rustic hut)
+    8: 13,  # SLAUGHTERHOUSE
+    9: 14,  # MILL (Roman Windmill!)
+    10: 23, # BAKERY
+    11: 20, # GRAINFARM
+    12: 21, # ANIMALRANCH
+    13: 35, # DONKEYRANCH
+    14: 3,  # STONEMINE
+    15: 5,  # IRONMINE
+    16: 6,  # GOLDMINE
+    17: 4,  # COALMINE
+    18: 4,  # SULFURMINE
+    19: 8,  # SMELTGOLD
+    20: 9,  # SMELTIRON
+    21: 10, # TOOLSMITH
+    22: 11, # WEAPONSMITH
+    23: 27, # VEHICLEHALL (Siege Workshop!)
+    24: 29, # BARRACKS
+    25: 33, # CHARCOALMAKER
+    26: 29, # TRAININGCENTER
+    27: 44, # HEALERHUT
+    28: 27, # AMMOMAKERHUT
+    29: 33, # GUNPOWDERMAKERHUT
+    30: 7,  # LANDSCAPEMAKERHUT
+    31: 34, # SHIPYARD
+    32: 45, # PORT (Harbor!)
+    33: 28, # MARKETPLACE
+    34: 12, # STORAGEAREA
+    35: 30, # VINYARD (Roman Winery!)
+    36: 20, # AGAVEFARMERHUT
+    37: 30, # TEQUILAMAKERHUT
+    38: 20, # BEEKEEPERHUT
+    39: 30, # MEADMAKERHUT
+    40: 24, # RESIDENCESMALL
+    41: 25, # RESIDENCEMEDIUM
+    42: 26, # RESIDENCEBIG
+    43: 31, # SMALLTEMPLE (Golden-Domed Rotunda!)
+    44: 32, # BIGTEMPLE (Grand Temple of Jupiter!)
+    45: 2,  # LOOKOUTTOWER
+    46: 17, # GUARDTOWERSMALL
+    47: 18, # GUARDTOWERBIG
+    48: 16, # CASTLE
+    51: 16, # FORTRESS
+    52: 45, 53: 45, 54: 45, 55: 45, 56: 45, 57: 45, # PORTA..F
+    58: 34, 59: 34, 60: 34, 61: 34, 62: 34, 63: 34, # SHIPYARDA..F
+    64: 32, 65: 31, 66: 32, 67: 31, 68: 32, 69: 31, # EYECATCHERS (Temples!)
+    70: 32, 71: 31, 72: 32, 73: 31, 74: 32, 75: 31,
+    76: 34, 77: 34, 78: 45, 79: 45, # SHIPYARDG/H, PORTG/H
+    80: 32, 81: 30, 82: 20,
+}
+
+
+def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, ref_slot=14):
+    """Compile an S4 building GFX set matching ref_slot.*'s exact sil/jil/dil layout."""
+    if out_name is None:
+        out_name = str(slot_id)
+    d = s3_dat.S3Dat(dat_path)
+    n_shad = d.num_sequences("shadow")
+    # Inspect ref_slot.jil / ref_slot.dil to preserve exact dil slot counts for every building 0..82!
+    jil14 = r32_table(s4_gfx_path(f"{ref_slot}.jil"))
+    dil14 = r32_table(s4_gfx_path(f"{ref_slot}.dil"))
+    mf_path = f"{SCRATCH}/bldg_{out_name}.mf"
+    with open(mf_path, "w") as mf:
+        mf.write(f"SET building {MOD}/Gfx/{out_name} 3f 83 83 {base_sprite_id}\n")
+        for b in range(83):
+            mf.write(f"SIL {b} {b}\n")
+        for b in range(83):
+            # Determine dil slot count from 14.* (at least 2 for valid buildings: sub0=_BUILD, sub1=_STANDARD)
+            if jil14[b] >= 20:
+                d0 = (jil14[b] - 20) // 4
+                d1 = next(((jil14[k] - 20) // 4 for k in range(b + 1, 83) if jil14[k] >= 20), len(dil14))
+                nsub = max(2, d1 - d0)
+            else:
+                nsub = 2 if b in bmap else 0
+            s3_seq = bmap.get(b, 0)
+            if nsub == 0 or (b == 0):
+                # Dummy slot 0 (1 frame)
+                mf.write(f"PAL {b}\nDIR\nFRAME_S3 {dat_path} 0 -1 0 0 1.45\nENDPAL\n")
+                continue
+            fcnt = d.sequence_frame_count("body", s3_seq)
+            s_seq = s3_seq if s3_seq < n_shad else -1
+            fr_done = 0
+            fr_build = 1 if fcnt >= 2 else 0
+            mf.write(f"PAL {b}\n")
+            # Sub 0: _BUILD (construction site scaffolding!)
+            mf.write("DIR\n")
+            mf.write(f"FRAME_S3 {dat_path} {s3_seq} -1 {s_seq} {fr_build} 1.45\n")
+            # Sub 1: _STANDARD (completed building!)
+            mf.write("DIR\n")
+            mf.write(f"FRAME_S3 {dat_path} {s3_seq} -1 {s_seq} {fr_done} 1.45\n")
+            # Sub 2+: copy 14.* empty vs non-empty pattern (using 1-frame empty/completed fallback so animations never crash!)
+            for sub in range(2, nsub):
+                if jil14[b] >= 20 and dil14[d0 + sub] == 0:
+                    mf.write("EMPTYDIR\n")
+                else:
+                    mf.write("DIR\n")
+                    mf.write(f"FRAME_S3 {dat_path} {s3_seq} -1 {s_seq} {fr_done} 1.45\n")
+            mf.write("ENDPAL\n")
+        mf.write("ENDSET\n")
+    subprocess.check_call([ENC, "compile", mf_path])
+
+
+# ---------------- 2. Settler Mappings (S4 367 jobparts -> S3 20/21/22 + Custom Specialists) ----------------
+# Carrier good-carrying sequences verified from egypt_settlers.png / asian_settlers.png / amazon_settlers.png!
+CARRIER_GOOD_SEQ = {
+    "egypt": {
+        "BOARD": 1, "STONE": 2, "PIG": 3, "LOG": 4, "BREAD": 5, "COAL": 6, "GOLDORE": 7,
+        "IRONORE": 8, "FISH": 9, "MEAT": 10, "GRAIN": 11, "FLOUR": 12, "IRONBAR": 13, "GOLDBAR": 14,
+        "WATER": 15, "SHOVEL": 16, "HAMMER": 17, "AXE": 18, "SCYTHE": 19, "SAW": 20, "PICKAXE": 21,
+        "ROD": 22, "BOW": 23, "SWORD": 24, "WINE": 56, "TEQUILA": 57, "MEAD": 56, "HONEY": 57,
+        "AGAVE": 58, "SUNFLOWER": 58, "SUNFLOWEROIL": 57, "AMMO": 6, "GUNPOWDER": 6,
+        "BATTLEAXE": 18, "BLOWGUN": 23, "BACKPACKCATAPULT": 23, "GOAT": 3, "SHEEP": 3, "ARMOR": 13,
+    },
+    "asian": {
+        "BOARD": 1, "PIG": 2, "BREAD": 3, "COAL": 4, "GOLDORE": 5, "IRONORE": 6, "FISH": 7,
+        "MEAT": 8, "GRAIN": 9, "IRONBAR": 10, "GOLDBAR": 11, "WATER": 12, "PICKAXE": 13, "HAMMER": 14,
+        "AXE": 15, "SCYTHE": 16, "SAW": 17, "SHOVEL": 18, "STONE": 19, "LOG": 20, "BOW": 21,
+        "SWORD": 23, "ROD": 22, "FLOUR": 29, "WINE": 37, "TEQUILA": 39, "MEAD": 37, "HONEY": 39,
+        "AGAVE": 36, "SUNFLOWER": 36, "SUNFLOWEROIL": 39, "AMMO": 4, "GUNPOWDER": 4,
+        "BATTLEAXE": 15, "BLOWGUN": 21, "BACKPACKCATAPULT": 21, "GOAT": 2, "SHEEP": 2, "ARMOR": 10,
+    },
+    "amazon": {
+        "BOARD": 1, "STONE": 2, "PIG": 3, "LOG": 4, "BREAD": 5, "COAL": 6, "GOLDORE": 7,
+        "IRONORE": 8, "FISH": 9, "MEAT": 10, "GRAIN": 11, "FLOUR": 12, "IRONBAR": 13, "GOLDBAR": 14,
+        "WATER": 15, "PICKAXE": 16, "HAMMER": 17, "AXE": 18, "SCYTHE": 19, "SAW": 20, "SHOVEL": 21,
+        "BOW": 22, "SWORD": 24, "ROD": 23, "WINE": 54, "TEQUILA": 54, "MEAD": 54, "HONEY": 55,
+        "AGAVE": 58, "SUNFLOWER": 58, "SUNFLOWEROIL": 54, "AMMO": 6, "GUNPOWDER": 6,
+        "BATTLEAXE": 18, "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "GOAT": 3, "SHEEP": 3, "ARMOR": 13,
+    },
+    "roman": {
+        "BOARD": 1, "STONE": 2, "PIG": 3, "LOG": 4, "BREAD": 5, "COAL": 6, "GOLDORE": 7,
+        "IRONORE": 8, "FISH": 9, "MEAT": 10, "GRAIN": 11, "FLOUR": 12, "IRONBAR": 13, "GOLDBAR": 14,
+        "WATER": 15, "HAMMER": 16, "PICKAXE": 17, "SAW": 18, "SCYTHE": 19, "ROD": 20, "SHOVEL": 21,
+        "BOW": 22, "SPEAR": 23, "SWORD": 24, "AXE": 35, "WINE": 54, "MEAD": 55, "HONEY": 56,
+        "TEQUILA": 57, "AGAVE": 58, "SUNFLOWER": 58, "SUNFLOWEROIL": 57, "AMMO": 59, "GUNPOWDER": 59,
+        "BATTLEAXE": 35, "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "GOAT": 3, "SHEEP": 3, "ARMOR": 13,
+    },
+}
+
+
+def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id, out_name=None, ref_slot=24):
+    """Compile an S4 settler GFX set mirroring ref_slot.*'s exact 67-sil / 367-jil layout!"""
+    if out_name is None:
+        out_name = str(slot_id)
+    enums = json.load(open(f"{SCRATCH}/s4_enums.json"))
+    jnames = {int(k): v for k, v in enums["jobparts"].items()}
+
+    sil24 = r32_table(s4_gfx_path(f"{ref_slot}.sil"))
+    jil24 = r32_table(s4_gfx_path(f"{ref_slot}.jil"))
+
+    d20 = s3_dat.S3Dat(dat20_p)
+    d21 = s3_dat.S3Dat(dat21_p)
+    d22 = s3_dat.S3Dat(dat22_p)
+    d06_p = f"{S3_GFX}/Siedler3_06.f8007e01f.dat"
+    d06 = s3_dat.S3Dat(d06_p)
+
+    # Soldier base index in dat22: nb - 25 (Roman=9, Egypt=14, Asian=9, Amazon=7)
+    sol_base = d22.num_sequences("body") - 25
+
+    # Worker base sequences in dat21 (verified from roman_11_workers.png / egypt_21.png / amazon_41.png):
+    # Find valid 72-frame (or 78-frame) walk sequences in dat21 for distinct worker professions!
+    w_seqs = []
+    nt21 = d21.num_sequences("torso")
+    t21_off = d21.num_sequences("body") - nt21
+    for i in range(t21_off, d21.num_sequences("body")):
+        fc = d21.sequence_frame_count("body", i)
+        if fc in (72, 78):
+            w_seqs.append(i)
+    # Helper to safely pick a worker sequence by index into w_seqs
+    def wseq(idx):
+        return w_seqs[idx % len(w_seqs)] if w_seqs else -1
+
+    # Map profession prefix -> (dat_path, body_seq, torso_seq, shad_seq, is_custom_spec)
+    cgoods = CARRIER_GOOD_SEQ[nation]
+    mf_path = f"{SCRATCH}/settler_{out_name}.mf"
+    stats = {"spec": 0, "sol": 0, "donkey": 0, "carrier": 0, "worker": 0, "fallback": 0}
+    with open(mf_path, "w") as mf:
+        mf.write(f"SET settler {MOD}/Gfx/{out_name} 3a 67 367 {base_sprite_id}\n")
+        for i in range(67):
+            j_idx = (sil24[i] - 20) // 4 if sil24[i] >= 20 else -1
+            mf.write(f"SIL {i} {j_idx}\n")
+
+        for j in range(367):
+            name = jnames.get(j, "")
+            # Emit ALL 367 jobparts (even those 24.jil skipped like Medic/Blowgun, since Egyptians use Medic & Amazons use Blowgun!)
+            if j == 0:
+                mf.write("PAL 0\n")
+                for _ in range(6):
+                    mf.write(f"DIR\nFRAME_S3 {dat20_p} 0 0 0 0 1.5\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # Determine source animation!
+            # 1. Custom Bespoke Specialists! (S4 jobparts: MEL01..03_, BCL01..03_, BGWL01..03_)
+            spec_match = None
+            m_spec = None
+            if nation == "egypt":
+                m_spec = re.match(r"^MEL0([123])_", name)
+                if m_spec:
+                    act = "fight" if ("HEAL" in name or "FIGHT" in name or "WORK" in name) else "walk"
+                    spec_match = ("egypt", int(m_spec.group(1)), act)
+            elif nation == "asian":
+                m_spec = re.match(r"^BCL0([123])_", name)
+                if m_spec:
+                    act = "fight" if ("FIGHT" in name or "SHOOT" in name) else "walk"
+                    spec_match = ("asian", int(m_spec.group(1)), act)
+            elif nation == "amazon":
+                m_spec = re.match(r"^BGWL0([123])_", name)
+                if m_spec:
+                    act = "fight" if ("FIGHT" in name or "SHOOT" in name) else "walk"
+                    spec_match = ("amazon", int(m_spec.group(1)), act)
+
+            if spec_match:
+                stats["spec"] += 1
+                snat, stier, sact = spec_match
+                mf.write(f"PAL {j}\n")
+                for s4_d in range(6):
+                    mf.write("DIR\n")
+                    for fr in range(12):
+                        mf.write(f"FRAME_RAW {RAW_SPEC}/{snat}_spec{stier}_{sact}_d{s4_d}_f{fr:02d}.raw 1.5\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 1b. S3 Roman Medic (MEL01..03_): use authentic S3 Roman Priest (Siedler3_11 w_seqs[61/62])
+            if nation == "roman" and re.match(r"^MEL0([123])_", name) and w_seqs:
+                stats["spec"] += 1
+                cand = wseq(62 if ("HEAL" in name or "FIGHT" in name or "WORK" in name) else 61)
+                cand_t = cand - t21_off
+                fc = d21.sequence_frame_count("body", cand)
+                fpd = max(1, fc // 6)
+                mf.write(f"PAL {j}\n")
+                for s4_d in range(6):
+                    s3_d = (s4_d + 4) % 6
+                    mf.write("DIR\n")
+                    for fr in range(12):
+                        s3_fr = s3_d * fpd + int(fr * fpd / 12)
+                        mf.write(f"FRAME_S3 {dat21_p} {cand} {cand_t} {cand} {s3_fr} 1.5\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 2. Soldiers & Hunter (SML01..03 Swordsman, BML01..03 Bowman, SQL_ Squad Leader = Spearman L3, H_ Hunter = Bowman L1)
+            sol_k = None
+            m_sm = re.match(r"^SML0([123])_", name)
+            m_bm = re.match(r"^BML0([123])_", name)
+            if m_sm:
+                t = int(m_sm.group(1)) - 1
+                sol_k = (9 + t) if "FIGHT" in name else (0 + t)
+            elif m_bm:
+                t = int(m_bm.group(1)) - 1
+                sol_k = (15 + t) if ("FIGHT" in name or "SHOOT" in name or "THROW" in name) else (6 + t)
+            elif name.startswith("SQL_") or re.match(r"^(AWL0|BGWL0|BCL0|MEL0)[123]_", name):
+                sol_k = 14 if ("FIGHT" in name or "HEAL" in name) else 5  # Spearman L3 as Squad Leader / cross-race fallback
+            elif name.startswith("H_"):
+                sol_k = 15 if "SHOOT" in name else 6  # Hunter uses Bowman L1 sprite
+            elif "DIE" in name and any(name.startswith(p) for p in ("SML", "BML", "SQL", "MEL", "AWL", "BGWL", "BCL", "PR_", "TH_", "P_")):
+                sol_k = 18
+
+            if sol_k is not None:
+                stats["sol"] += 1
+                bseq = sol_base + sol_k
+                tseq = sol_k
+                sseq = sol_k
+                fc = d22.sequence_frame_count("body", bseq)
+                mf.write(f"PAL {j}\n")
+                if sol_k == 18:
+                    for s4_d in range(6):
+                        mf.write("DIR\n")
+                        for fr in range(12):
+                            mf.write(f"FRAME_S3 {dat22_p} {bseq} {tseq} {sseq} {min(fc - 1, fr * 2)} 1.5\n")
+                else:
+                    fpd = max(1, fc // 6)
+                    out_fr = 12
+                    for s4_d in range(6):
+                        s3_d = (s4_d + 4) % 6
+                        mf.write("DIR\n")
+                        for fr in range(out_fr):
+                            s3_fr = s3_d * fpd + int(fr * fpd / out_fr)
+                            mf.write(f"FRAME_S3 {dat22_p} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 3. Donkey! (S3_06 body 15..18 pair with torso 0..3 & shadow 0..3, all 78 frames!)
+            if name.startswith("DO_") or "DONKEY" in name:
+                stats["donkey"] += 1
+                dseq = 15 if ("FULL" in name or "LOAD" in name) else 17
+                dtseq = dseq - 15
+                fc = d06.sequence_frame_count("body", dseq)
+                fpd = max(1, fc // 6)
+                mf.write(f"PAL {j}\n")
+                for s4_d in range(6):
+                    s3_d = (s4_d + 4) % 6
+                    mf.write("DIR\n")
+                    for fr in range(min(12, fpd)):
+                        mf.write(f"FRAME_S3 {d06_p} {dseq} {dtseq} {dtseq} {s3_d * fpd + fr} 1.45\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 4. Carriers carrying goods (C_WALK_*)
+            if name.startswith("C_WALK_"):
+                stats["carrier"] += 1
+                good = name[7:]
+                cseq = cgoods.get(good, 0)
+                fc = d20.sequence_frame_count("body", cseq)
+                fpd = max(1, fc // 6)
+                mf.write(f"PAL {j}\n")
+                for s4_d in range(6):
+                    s3_d = (s4_d + 4) % 6
+                    mf.write("DIR\n")
+                    for fr in range(12):
+                        s3_fr = s3_d * fpd + int(fr * fpd / 12)
+                        mf.write(f"FRAME_S3 {dat20_p} {cseq} {cseq} {cseq} {s3_fr} 1.5\n")
+                mf.write("ENDPAL\n")
+                continue
+
+            # 5. Distinct S3 Workers (exact S4 jobpart prefixes, longest-prefix-first!)
+            if nation == "roman":
+                # Verified against roman_11_workers.png (67 w_seqs in Siedler3_11)
+                worker_idx_map = [
+                    ("SME_", 23), ("SYW_", 58), ("SFF_", 55), ("SOM_", 56), ("SW_", 3),
+                    ("ST_", 8), ("SA_", 15), ("WC_", 10), ("FG_", 35), ("FA_", 49),
+                    ("FI_", 38), ("MI_", 18), ("MM_", 56), ("BA_", 41), ("BU_", 31),
+                    ("BK_", 55), ("HE_", 61), ("CO_", 18), ("AM_", 15), ("VM_", 58),
+                    ("AF_", 55), ("TM_", 56), ("PR_", 61), ("TH_", 63), ("GA_", 12),
+                    ("LS_", 7), ("TS_", 15), ("DG_", 64), ("MF_", 28), ("SHM_", 61),
+                    ("SS_", 64), ("MCM_", 15),
+                    ("D_", 7), ("B_", 0), ("F_", 12), ("W_", 47), ("M_", 28),
+                    ("S_", 15), ("V_", 55), ("P_", 64), ("G_", 65),
+                ]
+            else:
+                # Indices into w_seqs verified from egypt_21.png / amazon_41.png
+                worker_idx_map = [
+                    ("SME_", 47), ("SYW_", 0), ("SFF_", 55), ("SOM_", 56), ("SW_", 0),
+                    ("ST_", 12), ("SA_", 63), ("WC_", 3), ("FG_", 25), ("FA_", 27),
+                    ("FI_", 40), ("MI_", 22), ("MM_", 56), ("BA_", 41), ("BU_", 31),
+                    ("BK_", 55), ("HE_", 60), ("CO_", 47), ("AM_", 44), ("VM_", 16),
+                    ("AF_", 55), ("TM_", 56), ("PR_", 60), ("TH_", 63), ("GA_", 9),
+                    ("LS_", 18), ("TS_", 60), ("DG_", 62), ("MF_", 25), ("SHM_", 60),
+                    ("SS_", 18), ("MCM_", 16),
+                    ("D_", 18), ("B_", 16), ("F_", 9), ("W_", 38), ("M_", 51),
+                    ("S_", 44), ("V_", 55), ("P_", 62), ("G_", 61),
+                ]
+            use_dat = dat20_p
+            bseq = 0; tseq = 0; sseq = 0
+            fc = d20.sequence_frame_count("body", 0)
+            matched_worker = False
+            for pref, wi in worker_idx_map:
+                if name.startswith(pref) and w_seqs:
+                    cand = wseq(wi)
+                    cand_t = cand - t21_off
+                    if 0 <= cand_t < nt21 and d21.sequence_frame_count("torso", cand_t) == d21.sequence_frame_count("body", cand):
+                        use_dat = dat21_p
+                        bseq = cand; tseq = cand_t; sseq = cand
+                        fc = d21.sequence_frame_count("body", cand)
+                        matched_worker = True
+                    break
+            if matched_worker:
+                stats["worker"] += 1
+            else:
+                stats["fallback"] += 1
+
+            fpd = max(1, fc // 6)
+            mf.write(f"PAL {j}\n")
+            for s4_d in range(6):
+                s3_d = (s4_d + 4) % 6
+                mf.write("DIR\n")
+                for fr in range(12):
+                    s3_fr = s3_d * fpd + int(fr * fpd / 12)
+                    mf.write(f"FRAME_S3 {use_dat} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
+            mf.write("ENDPAL\n")
+        mf.write("ENDSET\n")
+    print(f"  [{nation} slot {slot_id}] jobparts: {stats}")
+    subprocess.check_call([ENC, "compile", mf_path])
+
+
+# ---------------- 3. Vehicle Mappings (33=Egypt, 38=Asian, veh_amazon=slot 35, veh_s3roman=slot 30) ----------------
+def compile_vehicles(slot_id, nation, base_sprite_id, out_name=None, ref_slot=34):
+    """Compile S4 vehicle GFX set mirroring ref_slot.* (6 sil, 53 jil, 6 dirs each)."""
+    if out_name is None:
+        out_name = str(slot_id)
+    sil34 = r32_table(s4_gfx_path(f"{ref_slot}.sil"))
+    d36_p = f"{S3_GFX}/Siedler3_36.f8007e01f.dat"
+    d46_p = f"{S3_GFX}/Siedler3_46.f8007e01f.dat"
+    d06_p = f"{S3_GFX}/Siedler3_06.f8007e01f.dat"
+
+    if nation == "roman":
+        wm_dat = f"{S3_GFX}/Siedler3_12.f8007e01f.dat"
+        wm_seqs = [2, 3, 4, 5, 6, 7]  # 6 directions of S3 Roman Catapult!
+        ship_dat, ship_seq, ferry_seq = d36_p, 7, 3
+    elif nation == "egypt":
+        wm_dat = f"{S3_GFX}/Siedler3_22.f8007e01f.dat"
+        wm_seqs = [2, 3, 4, 5, 6, 7]  # 6 directions of Egyptian Ballista!
+        ship_dat, ship_seq, ferry_seq = d36_p, 10, 13
+    elif nation == "asian":
+        wm_dat = f"{S3_GFX}/Siedler3_32.f8007e01f.dat"
+        wm_seqs = [2, 3, 4, 5, 6, 7]  # 6 directions of Asian Cannon!
+        ship_dat, ship_seq, ferry_seq = d36_p, 18, 21
+    else:
+        wm_dat = f"{S3_GFX}/siedler3_42.f8007e01f.dat"
+        wm_seqs = [0, 1, 2, 3, 4, 5]  # 6 directions of Amazon War Gong!
+        ship_dat, ship_seq, ferry_seq = d46_p, 0, 3
+
+    d_wm = s3_dat.S3Dat(wm_dat)
+    d_sh = s3_dat.S3Dat(ship_dat)
+    d_dk = s3_dat.S3Dat(d06_p)
+
+    mf_path = f"{SCRATCH}/veh_{out_name}.mf"
+    with open(mf_path, "w") as mf:
+        mf.write(f"SET vehicle {MOD}/Gfx/{out_name} 9 6 53 {base_sprite_id}\n")
+        for i in range(6):
+            mf.write(f"SIL {i} {(sil34[i] - 20) // 4}\n")
+        for j in range(53):
+            mf.write(f"PAL {j}\n")
+            for s4_d in range(6):
+                s3_d = (s4_d + 4) % 6
+                mf.write("DIR\n")
+                if j == 0:
+                    mf.write(f"FRAME_S3 {wm_dat} {wm_seqs[s3_d]} -1 -1 0 1.45\n")
+                elif 1 <= j <= 9:  # WARSHIP
+                    fc = max(1, d_sh.sequence_frame_count("body", ship_seq))
+                    mf.write(f"FRAME_S3 {ship_dat} {ship_seq} -1 -1 {s3_d % fc} 1.45\n")
+                elif 10 <= j <= 18:  # FERRY
+                    fc = max(1, d_sh.sequence_frame_count("body", ferry_seq))
+                    mf.write(f"FRAME_S3 {ship_dat} {ferry_seq} -1 -1 {s3_d % fc} 1.45\n")
+                elif 19 <= j <= 27:  # TRANSPORTSHIP
+                    fc = max(1, d_sh.sequence_frame_count("body", ship_seq))
+                    mf.write(f"FRAME_S3 {ship_dat} {ship_seq} -1 -1 {s3_d % fc} 1.45\n")
+                elif 28 <= j <= 36:  # WARMACHINE
+                    sq = wm_seqs[s3_d]
+                    fc = max(1, d_wm.sequence_frame_count("body", sq))
+                    nfr = 5 if j == 28 else (min(12, fc) if j == 35 else 1)
+                    for fr in range(nfr):
+                        mf.write(f"FRAME_S3 {wm_dat} {sq} -1 -1 {fr % fc} 1.45\n")
+                else:  # CART (37..52) -> Donkey with packs (S3_06 body 15/17 + torso/shadow 0/2)!
+                    dseq = 15 if j in (37, 39, 40, 41, 42, 43, 44) else 17
+                    dtseq = dseq - 15
+                    fc = max(1, d_dk.sequence_frame_count("body", dseq))
+                    fpd = max(1, fc // 6)
+                    nfr = min(12, fpd) if j in (37, 38) else 1
+                    for fr in range(nfr):
+                        mf.write(f"FRAME_S3 {d06_p} {dseq} {dtseq} {dtseq} {(s3_d * fpd + fr) % fc} 1.5\n")
+            mf.write("ENDPAL\n")
+        mf.write("ENDSET\n")
+    subprocess.check_call([ENC, "compile", mf_path])
+
+
+# ---------------- 4. Patch Lobby 0.* and In-Game HUD Sets ----------------
+def patch_lobby_and_huds(only_nations=None):
+    # A. Append 334 (Egypt), 335 (Asian), 336 (Amazon) 30x24 helmets to 0.*
+    if only_nations is None:
+        mf0 = f"{SCRATCH}/patch_0.mf"
+        with open(mf0, "w") as f:
+            f.write(f"PATCH_GUI {S4_ORIG}/Gfx/0.gfx {S4_UNP}/Gfx/0 {MOD}/Gfx/0\n")
+            f.write(f"APPEND_RAW {RAW_SPEC}/lobby_egypt.raw\n")
+            f.write(f"APPEND_RAW {RAW_SPEC}/lobby_asian.raw\n")
+            f.write(f"APPEND_RAW {RAW_SPEC}/lobby_amazon.raw\n")
+            f.write("ENDPATCH\n")
+        subprocess.check_call([ENC, "patch_gui", mf0])
+
+    # B. Patch HUD sets: hud_egyptian (from 9.* / GUISetRomans.DAT),
+    #                    hud_asian    (from 39.* / GUISetTrojans.DAT),
+    #                    hud_amazon   (from 29.* / GUISetMayas.DAT)
+    d_txt = open(f"{S4_UNP}/Txt/s4_texts.dat0", "rb").read()
+    pos = 4; strs = []
+    while pos + 4 <= len(d_txt):
+        n = struct.unpack_from("<I", d_txt, pos)[0]; pos += 4
+        strs.append(d_txt[pos:pos + n].decode("cp1252", errors="replace")); pos += n
+
+    # Map tooltip keyword -> S3 GUI icon index (verified from egypt_gui.png / amazon_gui.png!)
+    # Each S3 building has 3 size variants in S3_x4 (small/med/large: stride 3, starting at 0; pick the medium crisp one!)
+    S3_GUI_BLDG = {
+        "egypt": {
+            "Woodcutter": 1, "Forester": 4, "Lookout": 10, "Stonecutter": 7, "Coal Mine": 61,
+            "Iron Mine": 64, "Gold Mine": 67, "Sulfur Mine": 61, "Stone Mine": 7, "Sawmill": 22,
+            "Gold Smelter": 25, "Iron Smelter": 28, "Toolsmith": 31, "Weapon": 34, "Storage": 37,
+            "Small Tower": 73, "Large Tower": 76, "Castle": 79, "Small Residence": 94,
+            "Medium Residence": 91, "Large Residence": 88, "Grain Farm": 40, "Fisherman": 19,
+            "Grain Mill": 16, "Bakery": 43, "Waterworks": 49, "Pig": 52, "Animal": 52,
+            "Slaughterhouse": 55, "Vineyard": 46, "Marketplace": 106, "Small Temple": 100,
+            "Large Temple": 103, "Barracks": 97, "Vehicle Hall": 82, "Harbor": 85, "Shipyard": 85,
+            "Donkey Ranch": 109, "Healer's": 100, "Ammunition": 82,
+        },
+        "asian": {
+            "Woodcutter": 1, "Forester": 4, "Lookout": 10, "Stonecutter": 7, "Coal Mine": 61,
+            "Iron Mine": 64, "Gold Mine": 67, "Sulfur Mine": 70, "Stone Mine": 7, "Sawmill": 22,
+            "Gold Smelter": 25, "Iron Smelter": 28, "Toolsmith": 31, "Weapon": 34, "Storage": 37,
+            "Small Tower": 73, "Large Tower": 76, "Castle": 79, "Small Residence": 94,
+            "Medium Residence": 91, "Large Residence": 88, "Grain Farm": 40, "Fisherman": 19,
+            "Grain Mill": 16, "Bakery": 43, "Waterworks": 49, "Pig": 52, "Animal": 52,
+            "Slaughterhouse": 55, "Sunflower Farm": 46, "Sunflower Oil": 46, "Marketplace": 106,
+            "Small Temple": 100, "Large Temple": 103, "Barracks": 97, "Vehicle Hall": 82,
+            "Harbor": 85, "Shipyard": 85, "Donkey Ranch": 109, "Healer's": 100, "Ammunition": 82,
+        },
+        "amazon": {
+            "Woodcutter": 1, "Forester": 16, "Lookout": 10, "Stonecutter": 19, "Coal Mine": 52,
+            "Iron Mine": 55, "Gold Mine": 58, "Sulfur Mine": 61, "Stone Mine": 19, "Sawmill": 4,
+            "Gold Smelter": 22, "Iron Smelter": 25, "Toolsmith": 28, "Weapon": 31, "Storage": 34,
+            "Small Tower": 73, "Large Tower": 76, "Castle": 79, "Small Residence": 40,
+            "Medium Residence": 43, "Large Residence": 46, "Grain Farm": 49, "Fisherman": 88,
+            "Grain Mill": 67, "Bakery": 70, "Waterworks": 64, "Pig": 82, "Animal": 82,
+            "Slaughterhouse": 85, "Agave": 7, "Tequila": 13, "Marketplace": 97,
+            "Small Temple": 100, "Large Temple": 103, "Barracks": 94, "Vehicle Hall": 106,
+            "Harbor": 112, "Shipyard": 109, "Donkey Ranch": 91, "Healer's": 100, "Gunpowder": 13,
+        },
+        "s3roman": {
+            "Woodcutter": 1, "Forester": 4, "Sawmill": 7, "Lookout": 10, "Slaughterhouse": 13,
+            "Grain Mill": 16, "Fisherman": 19, "Gold Smelter": 22, "Iron Smelter": 25,
+            "Toolsmith": 28, "Weapon": 31, "Storage": 34, "Waterworks": 37, "Bakery": 40,
+            "Stonecutter": 43, "Stone Mine": 43, "Coal Mine": 46, "Iron Mine": 49,
+            "Gold Mine": 52, "Sulfur Mine": 46, "Small Tower": 55, "Shipyard": 58,
+            "Large Tower": 61, "Castle": 64, "Grain Farm": 67, "Pig": 70, "Animal": 70,
+            "Small Residence": 73, "Medium Residence": 76, "Large Residence": 79,
+            "Vineyard": 82, "Harbor": 85, "Donkey Ranch": 88, "Healer's": 91,
+            "Barracks": 94, "Vehicle Hall": 97, "Marketplace": 100, "Small Temple": 103,
+            "Large Temple": 106, "Ammunition": 97,
+        },
+    }
+
+    hud_specs = [
+        ("egypt",   "9",  "GUISetRomans.DAT",  f"{S3_GFX}/Siedler3_24.f8007e01f.dat", "Medic"),
+        ("asian",   "39", "GUISetTrojans.DAT", f"{S3_GFX}/Siedler3_34.f8007e01f.dat", "Backpack Catapultist"),
+        ("amazon",  "29", "GUISetMayas.DAT",   f"{S3_GFX}/Siedler3_44.f8007e01f.dat", "Blowgun Warrior"),
+        ("s3roman", "9",  "GUISetRomans.DAT",  f"{S3_GFX}/Siedler3_14.f8007e01f.dat", None),
+    ]
+    if only_nations is not None:
+        hud_specs = [h for h in hud_specs if h[0] in only_nations]
+    for nation, base_slot, guiset_fn, s3_gui_dat, spec_kw in hud_specs:
+        b = open(f"{S4_UNP}/Menu/{guiset_fn}", "rb").read()
+        ndlg = struct.unpack_from("<I", b, 4)[0]
+        offs = struct.unpack_from(f"<{ndlg}I", b, 16)
+        g_orig = open(f"{S4_ORIG}/Gfx/{base_slot}.gfx", "rb").read()
+        gil_orig = r32_table(f"{S4_UNP}/Gfx/{base_slot}.gil")
+
+        replaced = {}  # pic_id -> line
+        for di, doff in enumerate(offs):
+            if doff == 0 or doff + 14 > len(b):
+                continue
+            nc = struct.unpack_from("<H", b, doff + 12)[0]
+            for k in range(nc):
+                c = doff + 14 + k * 36
+                if c + 36 > len(b):
+                    break
+                pic = struct.unpack_from("<H", b, c + 10)[0]
+                pic2 = struct.unpack_from("<H", b, c + 16)[0]
+                tip = struct.unpack_from("<H", b, c + 22)[0]
+                txt = strs[tip] if tip < len(strs) else ""
+                if not txt:
+                    continue
+
+                # Specialist L1/L2/L3 icons -> our bespoke custom icons!
+                if spec_kw and spec_kw in txt:
+                    tier = 3 if "3" in txt else (2 if "2" in txt else 1)
+                    for pid in (pic, pic2):
+                        if 0 < pid < len(gil_orig) and pid not in replaced:
+                            replaced[pid] = f"REPLACE_RAW {pid} {RAW_SPEC}/icon_{nation}_spec{tier}.raw\n"
+                    continue
+
+                # Building buttons (dialogs 9..13 in S4!) -> S3 building icons!
+                if 9 <= di <= 13:
+                    for kw, s3_idx in S3_GUI_BLDG[nation].items():
+                        if kw in txt:
+                            for pid in (pic, pic2):
+                                if 0 < pid < len(gil_orig) and pid not in replaced:
+                                    w, h = struct.unpack_from("<HH", g_orig, gil_orig[pid])
+                                    replaced[pid] = f"REPLACE_S3 {pid} {s3_gui_dat} {s3_idx} {w} {h}\n"
+                            break
+
+        mf_p = f"{SCRATCH}/patch_hud_{nation}.mf"
+        with open(mf_p, "w") as f:
+            f.write(f"PATCH_GUI {S4_ORIG}/Gfx/{base_slot}.gfx {S4_UNP}/Gfx/{base_slot} {MOD}/Gfx/hud_{nation}\n")
+            for pid in sorted(replaced):
+                f.write(replaced[pid])
+            f.write("ENDPATCH\n")
+        subprocess.check_call([ENC, "patch_gui", mf_p])
+
+
+# ---------------- 5. Convert S3 OGG Music -> S4 MP3s ----------------
+# Exact GOG Settlers III Ultimate MUSIC/Track02..Track14.ogg mapping, verified against:
+#   - S3.EXE Gold CD1 (0x730b30), Gold CD2 (0x730b60), and QotA AMZ (0x730af0) tables
+#   - Official Haiko Ruttmann Settlers III OST track durations
+#   - Direct audio inspection of all 13 tracks
+def convert_music(force=False):
+    os.makedirs(f"{MOD}/Snd", exist_ok=True)
+    stamp = f"{MOD}/Snd/.s3_music_v2"
+    if not os.path.exists(stamp):
+        force = True
+    tracks = {
+        "s3_roman_01.mp3":  "Track02.ogg",  # 2:03 Roman 1 (epic brass/horns/timpani)
+        "s3_roman_02.mp3":  "Track03.ogg",  # 2:05 Roman 2 (low brass + bassoon/strings)
+        "s3_roman_03.mp3":  "Track12.ogg",  # 2:26 Roman 3 (harp + playful bassoon march)
+        "s3_asian_01.mp3":  "Track04.ogg",  # 2:02 Asian 1 (shakuhachi flute + koto + taiko)
+        "s3_asian_02.mp3":  "Track05.ogg",  # 2:06 Asian 2 (pentatonic bamboo flute + chimes)
+        "s3_asian_03.mp3":  "Track13.ogg",  # 1:44 Asian 3 (fast bamboo flute + taiko/shamisen)
+        "s3_egypt_01.mp3":  "Track06.ogg",  # 1:56 Egyptian 1 (mystical pads + reed + choir)
+        "s3_egypt_02.mp3":  "Track07.ogg",  # 2:36 Egyptian 2 (marimba/bassoon + desert reed)
+        "s3_egypt_03.mp3":  "Track14.ogg",  # 3:10 Egyptian 3 (iconic zurna + darbuka)
+        "s3_amazon_01.mp3": "Track08.ogg",  # 2:14 Amazon 1 (pastoral oboe/horn/strings)
+        "s3_amazon_02.mp3": "Track09.ogg",  # 2:14 Amazon 2 (snare drum + brass/flute march)
+        "s3_amazon_03.mp3": "Track10.ogg",  # 2:04 Amazon 3 (panpipe/flute + strings fanfare)
+        "s3_amazon_04.mp3": "Track11.ogg",  # 3:04 Amazon 4 (QotA Celtic fiddle jig + guitar)
+    }
+    for out_name, src_name in tracks.items():
+        dst = f"{MOD}/Snd/{out_name}"
+        if not force and os.path.exists(dst) and os.path.getsize(dst) > 10000:
+            continue
+        src = f"{S3_MUS}/{src_name}"
+        subprocess.check_call(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-codec:a", "libmp3lame", "-b:a", "128k", dst]
+        )
+    open(stamp, "w").write("v2\n")
+    print(f"Converted {len(tracks)} S3 music tracks to {MOD}/Snd/")
+
+
+# ---------------- 6. Generate S4 XMLs, Configs, StartResources.txt, & s4_texts.dat0 ----------------
+# Authentic S3 Wood/Stone building cost flavor:
+#   Egyptians: stone-heavy (stone +1..+2, boards -1 where >= 2)
+#   Asians:    wood-heavy  (boards +1..+2, stone -1 where >= 2)
+#   Amazons:   balanced    (authentic S3 Amazon balance)
+def adjust_building_costs(race_xml, nation):
+    def repl_bldg(m):
+        blk = m.group(0)
+        ms = re.search(r"<stone>(\d+)</stone>", blk)
+        mb = re.search(r"<boards>(\d+)</boards>", blk)
+        if not ms or not mb:
+            return blk
+        st, bd = int(ms.group(1)), int(mb.group(1))
+        if st + bd == 0:
+            return blk
+        if nation == "egypt":
+            if bd >= 2:
+                st += 1; bd -= 1
+            elif st >= 1:
+                st += 1
+        elif nation == "asian":
+            if st >= 2:
+                bd += 1; st -= 1
+            elif bd >= 1:
+                bd += 1
+        # amazon keeps balanced S3 ratio
+        blk = re.sub(r"<stone>\d+</stone>", f"<stone>{st}</stone>", blk, count=1)
+        blk = re.sub(r"<boards>\d+</boards>", f"<boards>{bd}</boards>", blk, count=1)
+        return blk
+    return re.sub(r"<building\b.*?</building>", repl_bldg, race_xml, flags=re.S)
+
+
+def extract_race_block(xml_text, race_id):
+    pat = re.compile(r'<race\s+id\s*=\s*"' + re.escape(race_id) + r'".*?</race>', re.S)
+    m = pat.search(xml_text)
+    if not m:
+        raise ValueError(f"Could not find {race_id} block")
+    return m.group(0)
+
+
+def generate_configs_and_xmls():
+    for sub in ("GameData", "Config", "Script/Internal", "Txt"):
+        os.makedirs(f"{MOD}/{sub}", exist_ok=True)
+
+    # 1. GameData/buildingInfo.xml
+    bi = open(f"{S4_UNP}/GameData/buildingInfo.xml", "r", encoding="latin1").read()
+    b_rom = extract_race_block(bi, "RACE_ROMAN")
+    b_tro = extract_race_block(bi, "RACE_TROJAN")
+    b_may = extract_race_block(bi, "RACE_MAYA")
+    b_eg = adjust_building_costs(b_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1), "egypt")
+    b_as = adjust_building_costs(b_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1), "asian")
+    b_am = adjust_building_costs(b_may.replace("RACE_MAYA", "RACE_AMAZON", 1), "amazon")
+    bi_out = bi.replace("</buildinglist>", f"\n{b_eg}\n{b_as}\n{b_am}\n</buildinglist>")
+    open(f"{MOD}/GameData/buildingInfo.xml", "w", encoding="latin1").write(bi_out)
+
+    # 2. GameData/SettlerValues.xml
+    sv = open(f"{S4_UNP}/GameData/SettlerValues.xml", "r", encoding="latin1").read()
+    # RACE_ROMAN has full base defaults (which engine copies to all races 1..7),
+    # while RACE_TROJAN / RACE_MAYA have specialist overrides.
+    s_rom = extract_race_block(sv, "RACE_ROMAN")
+    s_tro = extract_race_block(sv, "RACE_TROJAN")
+    s_may = extract_race_block(sv, "RACE_MAYA")
+    s_eg = s_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1)
+    s_as = s_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1)
+    s_am = s_may.replace("RACE_MAYA", "RACE_AMAZON", 1)
+    sv_out = sv.replace("</settlerlist>", f"\n{s_eg}\n{s_as}\n{s_am}\n</settlerlist>")
+    open(f"{MOD}/GameData/SettlerValues.xml", "w", encoding="latin1").write(sv_out)
+
+    # 3. GameData/jobInfo.xml
+    ji = open(f"{S4_UNP}/GameData/jobInfo.xml", "r", encoding="latin1").read()
+    j_rom = extract_race_block(ji, "RACE_ROMAN")
+    j_tro = extract_race_block(ji, "RACE_TROJAN")
+    j_may = extract_race_block(ji, "RACE_MAYA")
+    j_eg = j_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1)
+    j_as = j_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1)
+    j_am = j_may.replace("RACE_MAYA", "RACE_AMAZON", 1)
+    ji_out = ji.replace("</joblist>", f"\n{j_eg}\n{j_as}\n{j_am}\n</joblist>")
+    open(f"{MOD}/GameData/jobInfo.xml", "w", encoding="latin1").write(ji_out)
+
+    # 4. GameData/VehicleInfo.xml
+    vi = open(f"{S4_UNP}/GameData/VehicleInfo.xml", "r", encoding="latin1").read()
+    v_rom = extract_race_block(vi, "RACE_ROMAN")
+    v_tro = extract_race_block(vi, "RACE_TROJAN")
+    v_may = extract_race_block(vi, "RACE_MAYA")
+    v_eg = v_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1)
+    v_as = v_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1)
+    v_am = v_may.replace("RACE_MAYA", "RACE_AMAZON", 1)
+    vi_out = vi.replace("</VehicleList>", f"\n{v_eg}\n{v_as}\n{v_am}\n</VehicleList>")
+    if "</VehicleList>" not in vi:
+        vi_out = re.sub(r"</vehiclelist>", f"\n{v_eg}\n{v_as}\n{v_am}\n</vehiclelist>", vi, flags=re.I)
+    open(f"{MOD}/GameData/VehicleInfo.xml", "w", encoding="latin1").write(vi_out)
+
+    # 5. Config/SoundTracks.cfg (with CRLF)
+    st = open(f"{S4_UNP}/Config/SoundTracks.cfg", "r", encoding="latin1").read()
+    extra_st = """
+;-------------------------------------------------------------------------------
+;---Roman soundtracks (Settlers III Campaigns)---
+;-------------------------------------------------------------------------------
+[S3ROMANSOUNDTRACKS_SETTLE]
+{
+	S3ROMAN0 = "snd/s3_roman_01.mp3"
+	S3ROMAN1 = "snd/s3_roman_02.mp3"
+	S3ROMAN2 = "snd/s3_roman_03.mp3"
+}
+[S3ROMANSOUNDTRACKS_SETTLE_FADETIME]
+{
+	S3ROMAN0 = 2500
+	S3ROMAN1 = 2500
+	S3ROMAN2 = 2500
+}
+[S3ROMANSOUNDTRACKS_FIGHT]
+{
+	S3ROMAN0 = "snd/s3_roman_01.mp3"
+	S3ROMAN1 = "snd/s3_roman_02.mp3"
+}
+[S3ROMANSOUNDTRACKS_FIGHT_FADETIME]
+{
+	S3ROMAN0 = 2500
+	S3ROMAN1 = 2500
+}
+[S3ROMANSOUNDTRACKS_SEA]
+{
+	S3ROMAN0 = "snd/s3_roman_03.mp3"
+	S3ROMAN1 = "snd/s3_roman_02.mp3"
+}
+[S3ROMANSOUNDTRACKS_SEA_FADETIME]
+{
+	S3ROMAN0 = 2500
+	S3ROMAN1 = 2500
+}
+[S3ROMANSOUNDTRACKS_DARK]
+{
+	S3ROMAN0 = "snd/dark_tribe_01.mp3"
+	S3ROMAN1 = "snd/dark_tribe_02.mp3"
+}
+[S3ROMANSOUNDTRACKS_DARK_FADETIME]
+{
+	S3ROMAN0 = 2500
+	S3ROMAN1 = 2500
+}
+
+;-------------------------------------------------------------------------------
+;---Egyptian soundtracks (Settlers III)---
+;-------------------------------------------------------------------------------
+[EGYPTIANSOUNDTRACKS_SETTLE]
+{
+	EGYPTIAN0 = "snd/s3_egypt_01.mp3"
+	EGYPTIAN1 = "snd/s3_egypt_02.mp3"
+	EGYPTIAN2 = "snd/s3_egypt_03.mp3"
+}
+[EGYPTIANSOUNDTRACKS_SETTLE_FADETIME]
+{
+	EGYPTIAN0 = 2500
+	EGYPTIAN1 = 2500
+	EGYPTIAN2 = 2500
+}
+[EGYPTIANSOUNDTRACKS_FIGHT]
+{
+	EGYPTIAN0 = "snd/s3_egypt_03.mp3"
+	EGYPTIAN1 = "snd/s3_egypt_01.mp3"
+}
+[EGYPTIANSOUNDTRACKS_FIGHT_FADETIME]
+{
+	EGYPTIAN0 = 2500
+	EGYPTIAN1 = 2500
+}
+[EGYPTIANSOUNDTRACKS_SEA]
+{
+	EGYPTIAN0 = "snd/s3_egypt_02.mp3"
+	EGYPTIAN1 = "snd/s3_egypt_03.mp3"
+}
+[EGYPTIANSOUNDTRACKS_SEA_FADETIME]
+{
+	EGYPTIAN0 = 2500
+	EGYPTIAN1 = 2500
+}
+[EGYPTIANSOUNDTRACKS_DARK]
+{
+	EGYPTIAN0 = "snd/dark_tribe_01.mp3"
+	EGYPTIAN1 = "snd/dark_tribe_02.mp3"
+}
+[EGYPTIANSOUNDTRACKS_DARK_FADETIME]
+{
+	EGYPTIAN0 = 2500
+	EGYPTIAN1 = 2500
+}
+
+;-------------------------------------------------------------------------------
+;---Asian soundtracks (Settlers III)---
+;-------------------------------------------------------------------------------
+[ASIANSOUNDTRACKS_SETTLE]
+{
+	ASIAN0 = "snd/s3_asian_01.mp3"
+	ASIAN1 = "snd/s3_asian_02.mp3"
+	ASIAN2 = "snd/s3_asian_03.mp3"
+}
+[ASIANSOUNDTRACKS_SETTLE_FADETIME]
+{
+	ASIAN0 = 2500
+	ASIAN1 = 2500
+	ASIAN2 = 2500
+}
+[ASIANSOUNDTRACKS_FIGHT]
+{
+	ASIAN0 = "snd/s3_asian_03.mp3"
+	ASIAN1 = "snd/s3_asian_01.mp3"
+}
+[ASIANSOUNDTRACKS_FIGHT_FADETIME]
+{
+	ASIAN0 = 2500
+	ASIAN1 = 2500
+}
+[ASIANSOUNDTRACKS_SEA]
+{
+	ASIAN0 = "snd/s3_asian_02.mp3"
+	ASIAN1 = "snd/s3_asian_01.mp3"
+}
+[ASIANSOUNDTRACKS_SEA_FADETIME]
+{
+	ASIAN0 = 2500
+	ASIAN1 = 2500
+}
+[ASIANSOUNDTRACKS_DARK]
+{
+	ASIAN0 = "snd/dark_tribe_01.mp3"
+	ASIAN1 = "snd/dark_tribe_02.mp3"
+}
+[ASIANSOUNDTRACKS_DARK_FADETIME]
+{
+	ASIAN0 = 2500
+	ASIAN1 = 2500
+}
+
+;-------------------------------------------------------------------------------
+;---Amazon soundtracks (Settlers III)---
+;-------------------------------------------------------------------------------
+[AMAZONSOUNDTRACKS_SETTLE]
+{
+	AMAZON0 = "snd/s3_amazon_01.mp3"
+	AMAZON1 = "snd/s3_amazon_02.mp3"
+	AMAZON2 = "snd/s3_amazon_03.mp3"
+	AMAZON3 = "snd/s3_amazon_04.mp3"
+}
+[AMAZONSOUNDTRACKS_SETTLE_FADETIME]
+{
+	AMAZON0 = 2500
+	AMAZON1 = 2500
+	AMAZON2 = 2500
+	AMAZON3 = 2500
+}
+[AMAZONSOUNDTRACKS_FIGHT]
+{
+	AMAZON0 = "snd/s3_amazon_02.mp3"
+	AMAZON1 = "snd/s3_amazon_04.mp3"
+}
+[AMAZONSOUNDTRACKS_FIGHT_FADETIME]
+{
+	AMAZON0 = 2500
+	AMAZON1 = 2500
+}
+[AMAZONSOUNDTRACKS_SEA]
+{
+	AMAZON0 = "snd/s3_amazon_03.mp3"
+	AMAZON1 = "snd/s3_amazon_01.mp3"
+}
+[AMAZONSOUNDTRACKS_SEA_FADETIME]
+{
+	AMAZON0 = 2500
+	AMAZON1 = 2500
+}
+[AMAZONSOUNDTRACKS_DARK]
+{
+	AMAZON0 = "snd/dark_tribe_01.mp3"
+	AMAZON1 = "snd/dark_tribe_02.mp3"
+}
+[AMAZONSOUNDTRACKS_DARK_FADETIME]
+{
+	AMAZON0 = 2500
+	AMAZON1 = 2500
+}
+"""
+    open(f"{MOD}/Config/SoundTracks.cfg", "wb").write((st + extra_st).replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1"))
+
+    # 6. Script/Internal/StartResources.txt (add == 5 Egyptians stone-heavy, == 6 Asians wood-heavy, == 7 Amazons balanced!)
+    sr = open(f"{S4_UNP}/Script/Internal/StartResources.txt", "r", encoding="latin1").read()
+    # Replace each Trojan (== 4) block by keeping == 4 and adding == 5 (Maya/stone-heavy), == 6 (Viking/wood-heavy), == 7 (Roman/balanced)!
+    def add_s3_starts(fn_name, text):
+        # Extract the Roman (==0), Viking (==1), Maya (==2) blocks inside this function
+        fn_start = text.index(f"function {fn_name}")
+        fn_end = text.find("\nfunction ", fn_start + 10)
+        if fn_end == -1:
+            fn_end = len(text)
+        body = text[fn_start:fn_end]
+        def grab(r):
+            m = re.search(rf"(\tif Game\.PlayerRace\(_Player\) == {r} then.*?\n\tend)", body, re.S)
+            return m.group(1) if m else ""
+        eg_blk = "\n\t--// Create Egyptians (stone-heavy)\n" + grab(2).replace("== 2 then", "== 5 then", 1)
+        as_blk = "\n\t--// Create Asians (wood-heavy)\n" + grab(1).replace("== 1 then", "== 6 then", 1)
+        am_blk = "\n\t--// Create Amazons (balanced)\n" + grab(0).replace("== 0 then", "== 7 then", 1)
+        ins_pos = body.find("--//Create AI stuff")
+        if ins_pos == -1:
+            ins_pos = body.find("-- Create AI stuff")
+        new_body = body[:ins_pos] + eg_blk + "\n" + as_blk + "\n" + am_blk + "\n\n    " + body[ins_pos:]
+        return text[:fn_start] + new_body + text[fn_end:]
+
+    for fn_name in ("CreateStartResourcesFew", "CreateStartResourcesMedium", "CreateStartResourcesMany"):
+        sr = add_s3_starts(fn_name, sr)
+    open(f"{MOD}/Script/Internal/StartResources.txt", "wb").write(sr.replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1"))
+
+    # Note: vanilla CStringEngine strictly asserts 3836 strings in Txt/s4_texts.dat*,
+    # so we intentionally leave Txt/ untouched and supply race names via MOD_REPLACE(004f3100).
+    print("Generated all S4 XMLs, Configs, and StartResources.txt!")
+
+
+def main():
+    os.makedirs(f"{MOD}/Gfx", exist_ok=True)
+    only = set(sys.argv[1:])
+    run_all = not only
+
+    # Verify custom specialists exist
+    if not os.path.exists(f"{RAW_SPEC}/lobby_egypt.raw"):
+        subprocess.check_call([sys.executable, f"{BASE}/tools/gen_specialists.py"])
+
+    if run_all or "--buildings" in only or "--s3roman" in only:
+        if "--s3roman" not in only:
+            print("\n=== [1/5] Compiling S3 Buildings (15, 16, 17, bldg_s3roman) ===")
+            compile_buildings(15, f"{S3_GFX}/Siedler3_23.f8007e01f.dat", EGYPT_BLDG_MAP, 15000)
+            compile_buildings(16, f"{S3_GFX}/Siedler3_33.f8007e01f.dat", ASIAN_BLDG_MAP, 16000)
+            compile_buildings(17, f"{S3_GFX}/Siedler3_43.f8007e01f.dat", AMAZON_BLDG_MAP, 17000)
+        else:
+            print("\n=== Compiling S3 Roman Buildings (bldg_s3roman) ===")
+        compile_buildings(10, f"{S3_GFX}/Siedler3_13.f8007e01f.dat", ROMAN_BLDG_MAP, 18000,
+                          out_name="bldg_s3roman", ref_slot=10)
+
+    if run_all or "--settlers" in only or "--s3roman" in only:
+        if "--s3roman" not in only:
+            print("\n=== [2/5] Compiling S3 Settlers + Custom Specialists (25, 26, 27, sett_s3roman) ===")
+            compile_settlers(25, "egypt",
+                             f"{S3_GFX}/Siedler3_20.f8007e01f.dat",
+                             f"{S3_GFX}/Siedler3_21.f8007e01f.dat",
+                             f"{S3_GFX}/Siedler3_22.f8007e01f.dat", 25000)
+            compile_settlers(26, "asian",
+                             f"{S3_GFX}/Siedler3_30.f8007e01f.dat",
+                             f"{S3_GFX}/Siedler3_31.f8007e01f.dat",
+                             f"{S3_GFX}/Siedler3_32.f8007e01f.dat", 26000)
+            compile_settlers(27, "amazon",
+                             f"{S3_GFX}/Siedler3_40.f8007e01f.dat",
+                             f"{S3_GFX}/Siedler3_41.f8007e01f.dat",
+                             f"{S3_GFX}/siedler3_42.f8007e01f.dat", 27000)
+        else:
+            print("\n=== Compiling S3 Roman Settlers (sett_s3roman) ===")
+        compile_settlers(20, "roman",
+                         f"{S3_GFX}/Siedler3_10.f8007e01f.dat",
+                         f"{S3_GFX}/Siedler3_11.f8007e01f.dat",
+                         f"{S3_GFX}/Siedler3_12.f8007e01f.dat", 28000,
+                         out_name="sett_s3roman", ref_slot=20)
+
+    if run_all or "--vehicles" in only or "--s3roman" in only:
+        if "--s3roman" not in only:
+            print("\n=== [3/5] Compiling S3 Vehicles & Ships (33, 38, veh_amazon, veh_s3roman) ===")
+            compile_vehicles(33, "egypt", 47000)
+            compile_vehicles(38, "asian", 48000)
+            compile_vehicles(35, "amazon", 49000, out_name="veh_amazon")
+        else:
+            print("\n=== Compiling S3 Roman Vehicles & Ships (veh_s3roman) ===")
+        compile_vehicles(30, "roman", 50000, out_name="veh_s3roman", ref_slot=30)
+
+    if run_all or "--hud" in only or "--s3roman" in only:
+        if "--s3roman" not in only:
+            print("\n=== [4/5] Patching Lobby Helmets (0.*) & HUD Icons (hud_egypt/asian/amazon/s3roman) ===")
+            patch_lobby_and_huds()
+        else:
+            print("\n=== Patching S3 Roman HUD Icons (hud_s3roman) ===")
+            patch_lobby_and_huds(only_nations={"s3roman"})
+
+    if run_all or "--music" in only:
+        print("\n=== Converting S3 Music (all 13 tracks) ===")
+        convert_music(force="--music" in only)
+
+    if run_all or "--configs" in only:
+        print("\n=== [5/5] Converting S3 Music & Generating S4 XMLs/Configs ===")
+        if "--music" not in only:
+            convert_music()
+        generate_configs_and_xmls()
+    print("\nALL REQUESTED S3 NATION ASSETS READY IN", MOD)
+
+
+if __name__ == "__main__":
+    main()

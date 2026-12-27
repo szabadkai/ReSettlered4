@@ -3,6 +3,7 @@
 # (orig/ is usually a junction or symlink to the installed game.)
 /orig*/
 /orig*
+/s3_mod/
 *.exe
 *.EXE
 *.dll

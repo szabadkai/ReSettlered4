@@ -112,6 +112,10 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_MIDDLE_SCROLL] = "Middle button grabs the map",
     [T_PATCH_MIDDLE_SCROLL_HINT] = "The middle button works like the right one: it "
         "grabs the map, and dragging scrolls.",
+    [T_PATCH_TRACKPAD_SCROLL] = "Two-finger swipe scrolls the map",
+    [T_PATCH_TRACKPAD_SCROLL_HINT] = "Swiping with two fingers on a trackpad or touchpad "
+        "pans the map in all directions; pinch or hold Ctrl/Cmd while scrolling to zoom. "
+        "Menus, lists and the side panel still scroll as usual.",
     [T_PATCH_SKIP_INTRO] = "Skip intro",
     [T_PATCH_SKIP_INTRO_HINT] = "No Ubisoft or Blue Byte logo and no opening cinematic: "
         "the game starts in the main menu.",
@@ -134,6 +138,9 @@ static const char *const texts[T_COUNT] = {
     [T_PATCH_SHARP_SCALING_HINT] = "Above 100 %, every pixel of the interface grows by the "
         "same amount, softened only where two pixels meet. Off, some rows and columns "
         "are doubled and others are not.",
+    [T_PATCH_S3_NATIONS] = "Settlers III Nations (Egyptians, Asians, Amazons)",
+    [T_PATCH_S3_NATIONS_HINT] = "Adds the Egyptians, Asians and Amazons from The Settlers III "
+        "with custom specialist units, HUD icons and soundtrack from the s3_mod overlay.",
     [T_PATCH_SPEED_BUTTON] = "Speed button",
     [T_PATCH_SPEED_BUTTON_HINT] = "A button at the top right of the map, in a game only. A tap "
         "steps through the game speeds 1x, 1.5x and 2x (the number pad's 1, 2 and 3); holding it "

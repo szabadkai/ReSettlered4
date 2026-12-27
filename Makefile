@@ -60,12 +60,16 @@ endif
 BIN := $(BUILD)/resettlered4
 
 CC ?= cc
+SDK_PATH := $(wildcard /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk)
+ifneq ($(SDK_PATH),)
+SYSROOT := -isysroot $(SDK_PATH)
+endif
 OPT ?= -O2
 # Generated code: tens of thousands of functions, so a lighter optimisation
 # keeps the build time sane.
 GEN_OPT ?= -O1
 CFLAGS ?= -g
-CFLAGS += -std=gnu11 -fno-strict-aliasing -fwrapv -MMD -MP
+CFLAGS += $(SYSROOT) -std=gnu11 -fno-strict-aliasing -fwrapv -MMD -MP
 # the last one for fields left out on purpose: only Clang warns about ours
 WARN := -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 GEN_WARN := -w
@@ -270,14 +274,14 @@ $(BUILD)/fonts.c: $(BIN2C) $(FONTS)
 	mv $@.tmp $@
 
 $(FONT_OBJ): $(BUILD)/fonts.c
-	$(CC) $(OPT) -c -o $@ $<
+	$(CC) $(OPT) $(SYSROOT) -c -o $@ $<
 
 $(BUILD)/icon.c: $(PNGTOC) $(ICON_PNGS)
 	$(PNGTOC) $(ICON_PNGS) > $@.tmp
 	mv $@.tmp $@
 
 $(ICON_OBJ): $(BUILD)/icon.c
-	$(CC) $(OPT) -Iruntime -c -o $@ $<
+	$(CC) $(OPT) $(SYSROOT) -Iruntime -c -o $@ $<
 
 ifdef RC_OBJ
 $(RC_OBJ): packaging/windows/resettlered4.rc assets/icon.ico

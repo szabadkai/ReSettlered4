@@ -530,6 +530,23 @@ static bool seg_has_base(const char *seg)
     return seg && (!strcmp(seg, "fs") || !strcmp(seg, "gs"));
 }
 
+static uint32_t reloc_s3_addr(uint32_t ins_addr, uint32_t a)
+{
+    if (ins_addr >= 0x00600000u)
+        return a;
+    if (a >= 0x0068cfb0u && a < 0x006e2e60u)
+        return 0x05000000u + (a - 0x0068cfb0u); /* CBuildingInfo[8][83] */
+    if (a == 0x006e3128u && ins_addr == 0x00420ae4u)
+        return 0x050002c8u + 8u * 0x112f0u;     /* CBuildingInfoMgr::Clear end (8 races) */
+    if (a >= 0x0072e148u && a < 0x00731c00u)
+        return 0x05100000u + (a - 0x0072e148u); /* CSettlerInfo[8][70] */
+    if (a >= 0x00731d7cu && a < 0x00731d90u)
+        return 0x05118000u + (a - 0x00731d7cu); /* CSettlerInfoMgr race factor[8] */
+    if (a >= 0x007320c8u && a < 0x00732b90u)
+        return 0x05110000u + (a - 0x007320c8u); /* CVehicleInfo[8][6] */
+    return a;
+}
+
 static char *ea(Em *e, const Operand *op, const Insn *ins, bool no_seg)
 {
     char *parts[3];
@@ -540,11 +557,12 @@ static char *ea(Em *e, const Operand *op, const Insn *ins, bool no_seg)
         char *r = reg(op->index);
         parts[n++] = op->scale != 1 ? af("%s * %d", r, op->scale) : r;
     }
-    if (op->disp || !n) {
-        if (op->disp >= 0xFFFF0000u && n)
-            parts[n++] = af("- 0x%x", 0u - op->disp);
+    uint32_t disp = reloc_s3_addr(ins->addr, op->disp);
+    if (disp || !n) {
+        if (disp >= 0xFFFF0000u && n)
+            parts[n++] = af("- 0x%x", 0u - disp);
         else
-            parts[n++] = af("0x%x", op->disp);
+            parts[n++] = af("0x%x", disp);
     }
     char *s = astr_replace(ajoin(parts, n, " + "), "+ -", "-");
     if (ins->ad16)
@@ -578,6 +596,8 @@ static char *rd(Em *e, const Operand *op, const Insn *ins, int size)
             v &= 0xFF;
         else if (size == 2)
             v &= 0xFFFF;
+        else if (size == 4)
+            v = reloc_s3_addr(ins->addr, v);
         return af("0x%xu", v);
     }
     if (op->kind == OP_MEM)
