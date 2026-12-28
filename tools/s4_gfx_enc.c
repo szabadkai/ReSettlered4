@@ -621,8 +621,10 @@ static uint32_t emit_s4_sprite(Buf *gfx, const Sprite *sp, const QuantPal *pal,
         Pix p = sp->px[(size_t)y * sp->w + x];
         if (p.tag == 0 || p.tag == 1) {
             uint8_t tag = p.tag;
+            int max_run = w - x;
+            if (max_run > 255) max_run = 255;
             int run = 0;
-            while (i < total && run < 255) {
+            while (i < total && run < max_run) {
                 int yy = (int)(i / (size_t)w), xx = (int)(i % (size_t)w);
                 if (sp->px[(size_t)yy * sp->w + xx].tag != tag) break;
                 i++; run++;
@@ -816,6 +818,36 @@ static int run_compile_set(FILE *mf) {
                 }
                 sprs[k++] = sprite_scale(&raw, fs->scale, max_wh);
                 sprite_free(&raw);
+            }
+        }
+
+        /* S4's building patch blitter assumes every sub-sprite (BUILD, STANDARD,
+         * FRONTWALL, DOOR, ...) of a building shares the exact same (w, h, lx, ly)
+         * canvas as STANDARD. Pad all sub-sprites of this building to their union bbox. */
+        if (is_bldg && k > 1) {
+            int min_x = 100000, min_y = 100000, max_x = -100000, max_y = -100000;
+            for (int i = 0; i < k; i++) {
+                if (sprs[i].ox < min_x) min_x = sprs[i].ox;
+                if (sprs[i].oy < min_y) min_y = sprs[i].oy;
+                if (sprs[i].ox + sprs[i].w > max_x) max_x = sprs[i].ox + sprs[i].w;
+                if (sprs[i].oy + sprs[i].h > max_y) max_y = sprs[i].oy + sprs[i].h;
+            }
+            int W = max_x - min_x, H = max_y - min_y;
+            if (W > 0 && H > 0 && W <= max_wh && H <= max_wh) {
+                for (int i = 0; i < k; i++) {
+                    if (sprs[i].w == W && sprs[i].h == H && sprs[i].ox == min_x && sprs[i].oy == min_y)
+                        continue;
+                    Pix *np = (Pix *)calloc((size_t)W * H, sizeof(Pix));
+                    int dx = sprs[i].ox - min_x, dy = sprs[i].oy - min_y;
+                    for (int y = 0; y < sprs[i].h; y++)
+                        memcpy(np + (size_t)(dy + y) * W + dx,
+                               sprs[i].px + (size_t)y * sprs[i].w,
+                               (size_t)sprs[i].w * sizeof(Pix));
+                    free(sprs[i].px);
+                    sprs[i].px = np;
+                    sprs[i].w = W; sprs[i].h = H;
+                    sprs[i].ox = min_x; sprs[i].oy = min_y;
+                }
             }
         }
 

@@ -39,13 +39,14 @@ import s4_lib
 def ensure_s4_unpacked():
     """Auto-unpack orig/game.lib and orig/gfx.lib into S4_UNP, and build s4_gfx_enc if missing."""
     os.makedirs(SCRATCH, exist_ok=True)
-    if not os.path.exists(ENC):
+    enc_src = f"{BASE}/tools/s4_gfx_enc.c"
+    if not os.path.exists(ENC) or os.path.getmtime(enc_src) > os.path.getmtime(ENC):
         os.makedirs(os.path.dirname(ENC), exist_ok=True)
         cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
         if not cc:
-            raise RuntimeError(f"C compiler not found to build {ENC} from tools/s4_gfx_enc.c")
+            raise RuntimeError(f"C compiler not found to build {ENC} from {enc_src}")
         print(f"Building {ENC} with {cc} ...")
-        subprocess.run([cc, "-O2", "-o", ENC, f"{BASE}/tools/s4_gfx_enc.c"], check=True)
+        subprocess.run([cc, "-O2", "-o", ENC, enc_src, "-lm"], check=True)
     need_game = not os.path.exists(f"{S4_UNP}/GameData/buildingInfo.xml")
     need_gfx = not os.path.exists(f"{S4_UNP}/Gfx/0.gil")
     if need_game:
@@ -149,8 +150,8 @@ EGYPT_BLDG_MAP = {
     43: 29, # SMALLTEMPLE
     44: 31, # BIGTEMPLE
     45: 2,  # LOOKOUTTOWER
-    46: 13, # GUARDTOWERSMALL
-    47: 14, # GUARDTOWERBIG
+    46: 14, # GUARDTOWERSMALL (1-tier Egyptian tower with f2 frontwall)
+    47: 13, # GUARDTOWERBIG   (2-tier Egyptian tower with f2 frontwall)
     48: 15, # CASTLE
     51: 15, # FORTRESS
     52: 45, 53: 45, 54: 45, 55: 45, 56: 45, 57: 45, # PORTA..F
@@ -266,11 +267,11 @@ AMAZON_BLDG_MAP = {
     42: 10, # RESIDENCEBIG
     43: 34, # SMALLTEMPLE
     44: 35, # BIGTEMPLE
-    45: 0,  # LOOKOUTTOWER
-    46: 7,  # GUARDTOWERSMALL
-    47: 22, # GUARDTOWERBIG
-    48: 21, # CASTLE
-    51: 23, # FORTRESS
+    45: 7,  # LOOKOUTTOWER    (green-domed Amazon watchtower)
+    46: 22, # GUARDTOWERSMALL (1-tier round Amazon tower with f2 frontwall)
+    47: 23, # GUARDTOWERBIG   (2-tier round Amazon tower with f2 frontwall)
+    48: 21, # CASTLE          (Amazon circular castle with f2 frontwall)
+    51: 21, # FORTRESS
     52: 48, 53: 48, 54: 48, 55: 48, 56: 48, 57: 48,
     58: 47, 59: 47, 60: 47, 61: 47, 62: 47, 63: 47,
     64: 24, 65: 35, 66: 24, 67: 35, 68: 24, 69: 35,
@@ -377,13 +378,23 @@ def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, re
             # Sub 1: _STANDARD (completed building!)
             mf.write("DIR\n")
             mf.write(f"FRAME_S3 {dat_path} {s3_seq} -1 {s_seq} {fr_done} 1.45\n")
-            # Sub 2+: copy 14.* empty vs non-empty pattern (using 1-frame empty/completed fallback so animations never crash!)
+            # Sub 2+:
+            #   - For military buildings (46=Small Tower, 47=Big Tower, 48=Castle),
+            #     sub 2 is _FRONTWALL (drawn ON TOP of occupying soldiers): emit S3's
+            #     authentic frame 2 parapet/window cutout with NO shadow so soldiers
+            #     stand cleanly behind the battlements and windows!
+            #   - All other sub 2+ overlay slots (_DOOR, _TOWER1..3, S4-specific work
+            #     patches) emit a 100%-transparent 4x4 placeholder instead of repeating
+            #     the full building, so they never occlude soldiers or double shadows.
             for sub in range(2, nsub):
                 if jil14[b] >= 20 and dil14[d0 + sub] == 0:
                     mf.write("EMPTYDIR\n")
+                elif sub == 2 and b in (46, 47, 48) and fcnt >= 3:
+                    mf.write("DIR\n")
+                    mf.write(f"FRAME_S3 {dat_path} {s3_seq} -1 -1 2 1.45\n")
                 else:
                     mf.write("DIR\n")
-                    mf.write(f"FRAME_S3 {dat_path} {s3_seq} -1 {s_seq} {fr_done} 1.45\n")
+                    mf.write(f"FRAME_S3 {dat_path} -1 -1 -1 0 1.0\n")
             mf.write("ENDPAL\n")
         mf.write("ENDSET\n")
     subprocess.check_call([ENC, "compile", mf_path])
@@ -1139,6 +1150,108 @@ def adjust_building_costs(race_xml, nation):
     return re.sub(r"<building\b.*?</building>", repl_bldg, race_xml, flags=re.S)
 
 
+# Visually verified soldier standing slots & miniflag positions for all 12 S3 military buildings
+# (at 1.45x building scale, aligned behind S3 frame-2 _FRONTWALL battlements & arched windows).
+# Preserves exact S4 garrison counts: Small Tower (2 top + 1 inside), Big Tower (3+3), Castle (5+4).
+S3_MILITARY_SLOTS = {
+    "roman": {
+        "BUILDING_GUARDTOWERSMALL": (
+            (10, -135),
+            [(4, -84, 2, True), (-10, 2, 2, False), (22, -96, 1, True)],
+        ),
+        "BUILDING_GUARDTOWERBIG": (
+            (4, -175),
+            [(2, -124, 2, True), (2, -48, 2, False), (-26, -78, 2, True),
+             (22, -4, 1, False), (54, -22, 1, False), (36, -78, 1, True)],
+        ),
+        "BUILDING_CASTLE": (
+            (4, -195),
+            [(2, -142, 2, True), (-102, -24, 2, False), (-92, -88, 2, True),
+             (-22, 24, 2, False), (-4, -30, 2, True), (18, 22, 1, False),
+             (-46, -56, 2, True), (78, -2, 1, False), (18, -148, 1, True)],
+        ),
+    },
+    "egypt": {
+        "BUILDING_GUARDTOWERSMALL": (
+            (10, -145),
+            [(6, -84, 2, True), (-10, -4, 2, False), (24, -96, 1, True)],
+        ),
+        "BUILDING_GUARDTOWERBIG": (
+            (2, -165),
+            [(2, -120, 2, True), (2, -42, 2, False), (-44, -62, 2, True),
+             (24, 6, 1, False), (50, -10, 1, False), (48, -62, 1, True)],
+        ),
+        "BUILDING_CASTLE": (
+            (-78, -110),
+            [(-74, -68, 2, True), (-42, 16, 2, False), (36, -82, 2, True),
+             (-10, 32, 2, False), (68, -68, 1, True), (-76, -2, 2, False),
+             (94, -54, 1, True), (26, -34, 2, False), (70, 14, 1, True)],
+        ),
+    },
+    "asian": {
+        "BUILDING_GUARDTOWERSMALL": (
+            (10, -148),
+            [(6, -98, 2, True), (-16, -12, 2, False), (22, -108, 1, True)],
+        ),
+        "BUILDING_GUARDTOWERBIG": (
+            (26, -212),
+            [(24, -162, 2, True), (14, -50, 2, False), (-14, -64, 2, True),
+             (-14, -12, 2, False), (34, -14, 1, False), (42, -66, 1, True)],
+        ),
+        "BUILDING_CASTLE": (
+            (-2, -242),
+            [(-94, -76, 2, True), (-96, -12, 2, False), (10, -12, 2, True),
+             (-6, 48, 2, False), (100, -84, 1, True), (98, -18, 1, False),
+             (114, -72, 1, True), (-48, -32, 2, False), (-78, -86, 2, True)],
+        ),
+    },
+    "amazon": {
+        "BUILDING_GUARDTOWERSMALL": (
+            (2, -142),
+            [(-4, -92, 2, True), (-6, -10, 2, False), (16, -98, 1, True)],
+        ),
+        "BUILDING_GUARDTOWERBIG": (
+            (-2, -190),
+            [(-2, -142, 2, True), (4, -74, 2, False), (-28, -86, 2, True),
+             (-24, -2, 2, False), (28, -2, 1, False), (34, -86, 1, True)],
+        ),
+        "BUILDING_CASTLE": (
+            (48, -162),
+            [(-80, -94, 2, True), (-86, -26, 2, False), (34, -108, 2, True),
+             (22, 62, 2, False), (64, -98, 1, True), (52, 60, 1, False),
+             (82, -82, 1, True), (-36, -24, 2, False), (38, 2, 2, True)],
+        ),
+    },
+}
+
+
+def patch_military_building_xml(race_xml, nation):
+    """Update <miniflag> and <settler> slots for S3 military towers & castles."""
+    specs = S3_MILITARY_SLOTS[nation]
+    def repl_bldg(m):
+        blk = m.group(0)
+        mid = re.search(r'<building[^>]*id="([^"]+)"', blk)
+        if not mid or mid.group(1) not in specs:
+            return blk
+        (fx, fy), slots = specs[mid.group(1)]
+        blk = re.sub(
+            r"<miniflag>.*?</miniflag>",
+            f"<miniflag>\n        <xOffset>{fx}</xOffset>\n        <yOffset>{fy}</yOffset>\n      </miniflag>",
+            blk, count=1, flags=re.S,
+        )
+        slot_iter = iter(slots)
+        def repl_settler(sm):
+            sx, sy, sdir, is_top = next(slot_iter)
+            top_s = "true" if is_top else "false"
+            return (
+                f"<settler>\n        <xOffset>{sx}</xOffset>\n        <yOffset>{sy}</yOffset>"
+                f"\n        <direction>{sdir}</direction>\n        <top>{top_s}</top>\n      </settler>"
+            )
+        blk = re.sub(r"<settler>.*?</settler>", repl_settler, blk, flags=re.S)
+        return blk
+    return re.sub(r"<building\b.*?</building>", repl_bldg, race_xml, flags=re.S)
+
+
 def extract_race_block(xml_text, race_id):
     pat = re.compile(r'<race\s+id\s*=\s*"' + re.escape(race_id) + r'".*?</race>', re.S)
     m = pat.search(xml_text)
@@ -1156,10 +1269,10 @@ def generate_configs_and_xmls():
     b_rom = extract_race_block(bi, "RACE_ROMAN")
     b_tro = extract_race_block(bi, "RACE_TROJAN")
     b_may = extract_race_block(bi, "RACE_MAYA")
-    b_eg = adjust_building_costs(b_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1), "egypt")
-    b_as = adjust_building_costs(b_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1), "asian")
-    b_am = adjust_building_costs(b_may.replace("RACE_MAYA", "RACE_AMAZON", 1), "amazon")
-    b_s3r = b_rom.replace("RACE_ROMAN", "RACE_S3ROMAN", 1)
+    b_eg = patch_military_building_xml(adjust_building_costs(b_rom.replace("RACE_ROMAN", "RACE_EGYPTIAN", 1), "egypt"), "egypt")
+    b_as = patch_military_building_xml(adjust_building_costs(b_tro.replace("RACE_TROJAN", "RACE_ASIAN", 1), "asian"), "asian")
+    b_am = patch_military_building_xml(adjust_building_costs(b_may.replace("RACE_MAYA", "RACE_AMAZON", 1), "amazon"), "amazon")
+    b_s3r = patch_military_building_xml(b_rom.replace("RACE_ROMAN", "RACE_S3ROMAN", 1), "roman")
     bi_out = bi.replace("</buildinglist>", f"\n{b_eg}\n{b_as}\n{b_am}\n{b_s3r}\n</buildinglist>")
     open(f"{MOD}/GameData/buildingInfo.xml", "w", encoding="latin1").write(bi_out)
 
