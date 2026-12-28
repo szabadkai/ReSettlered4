@@ -111,7 +111,7 @@ EGYPT_BLDG_MAP = {
     4: 3,   # STONECUTTERHUT
     5: 24,  # WATERWORKHUT
     6: 20,  # FISHERHUT
-    7: 0,   # HUNTERHUT (rustic hut)
+    7: -2,  # HUNTERHUT (custom S3-palette Egyptian hunting lodge from seq 0)
     8: 26,  # SLAUGHTERHOUSE
     9: 21,  # MILL
     10: 23, # BAKERY
@@ -169,7 +169,7 @@ ASIAN_BLDG_MAP = {
     4: 3,   # STONECUTTERHUT
     5: 26,  # WATERWORKHUT
     6: 25,  # FISHERHUT
-    7: 0,   # HUNTERHUT
+    7: 29,  # HUNTERHUT (green-tiled Asian woodland lodge)
     8: 28,  # SLAUGHTERHOUSE
     9: 20,  # MILL
     10: 24, # BAKERY
@@ -190,7 +190,7 @@ ASIAN_BLDG_MAP = {
     25: 29, # CHARCOALMAKER
     26: 34, # TRAININGCENTER
     27: 30, # HEALERHUT
-    28: 29, # AMMOMAKERHUT (Charcoal/Powder works!)
+    28: 37, # AMMOMAKERHUT (Arrow Factory -> Asian workshop)
     29: 29, # GUNPOWDERMAKERHUT
     30: 2,  # LANDSCAPEMAKERHUT
     31: 48, # SHIPYARD
@@ -229,7 +229,7 @@ AMAZON_BLDG_MAP = {
     4: 6,   # STONECUTTERHUT
     5: 18,  # WATERWORKHUT
     6: 27,  # FISHERHUT
-    7: 1,   # HUNTERHUT
+    7: 24,  # HUNTERHUT (pointed-roof Amazon woodland lodge)
     8: 26,  # SLAUGHTERHOUSE
     9: 19,  # MILL
     10: 12, # BAKERY
@@ -251,7 +251,7 @@ AMAZON_BLDG_MAP = {
     26: 32, # TRAININGCENTER
     27: 38, # HEALERHUT
     28: 4,  # AMMOMAKERHUT
-    29: 4,  # GUNPOWDERMAKERHUT (Amazon Alchemist Lab!)
+    29: 0,  # GUNPOWDERMAKERHUT (Amazon Alchemist Tower!)
     30: 5,  # LANDSCAPEMAKERHUT
     31: 47, # SHIPYARD
     32: 48, # PORT
@@ -274,8 +274,8 @@ AMAZON_BLDG_MAP = {
     51: 21, # FORTRESS
     52: 48, 53: 48, 54: 48, 55: 48, 56: 48, 57: 48,
     58: 47, 59: 47, 60: 47, 61: 47, 62: 47, 63: 47,
-    64: 24, 65: 35, 66: 24, 67: 35, 68: 24, 69: 35,
-    70: 24, 71: 35, 72: 24, 73: 35, 74: 24, 75: 35,
+    64: 34, 65: 35, 66: 34, 67: 35, 68: 34, 69: 35,
+    70: 34, 71: 35, 72: 34, 73: 35, 74: 34, 75: 35,
     76: 47, 77: 47, 78: 48, 79: 48,
     80: 36, 81: 4, 82: 3,
 }
@@ -288,7 +288,7 @@ ROMAN_BLDG_MAP = {
     4: 3,   # STONECUTTERHUT
     5: 19,  # WATERWORKHUT
     6: 22,  # FISHERHUT
-    7: 0,   # HUNTERHUT (rustic hut)
+    7: 33,  # HUNTERHUT (authentic S3 Roman round shingled woodland cabin!)
     8: 13,  # SLAUGHTERHOUSE
     9: 14,  # MILL (Roman Windmill!)
     10: 23, # BAKERY
@@ -340,6 +340,131 @@ ROMAN_BLDG_MAP = {
 }
 
 
+def generate_egypt_hunter_raws(icon_wh=None):
+    """Build S3-palette Egyptian Hunter's Hut (.raw) from Siedler3_23 seq 0:
+    removes woodcutter axe/logs, shifts awning to striped crimson-ochre hide,
+    and adds an isometric pelt-drying frame + doorway antlers."""
+    os.makedirs(RAW_SPEC, exist_ok=True)
+    d23 = s3_dat.S3Dat(f"{S3_GFX}/Siedler3_23.f8007e01f.dat")
+
+    def build_frame(fr):
+        bf = d23.decode_frame("body", 0, fr)
+        sf = d23.decode_frame("shadow", 0, fr)
+        frames = [x for x in (sf, bf) if x is not None]
+        min_x = min(f.ox for f in frames)
+        min_y = min(f.oy for f in frames)
+        max_x = max(f.ox + f.w for f in frames)
+        max_y = max(f.oy + f.h for f in frames)
+        W, H = max_x - min_x, max_y - min_y
+        px = bytearray(W * H * 4)
+        if sf:
+            dx, dy = sf.ox - min_x, sf.oy - min_y
+            for y in range(sf.h):
+                for x in range(sf.w):
+                    if sf.pixels[y * sf.w + x]:
+                        px[((dy + y) * W + (dx + x)) * 4] = 1
+        dx, dy = bf.ox - min_x, bf.oy - min_y
+        for y in range(bf.h):
+            for x in range(bf.w):
+                v = bf.pixels[y * bf.w + x]
+                if v is None:
+                    continue
+                r, g, b = s3_dat.rgb565_to_rgb888(v)
+                if fr == 0:
+                    if x < 44 and y > 72:
+                        continue  # remove woodcutter's axe & chopping logs
+                    if x > 74 and y > 72:
+                        continue  # remove protruding log ends
+                    if x >= 48 and 25 <= y <= 82 and r > 130 and g > 95 and b < 90:
+                        stripe = 18 if ((x + y) // 3) % 2 == 0 else 0
+                        r = min(255, int(r * 0.85) + stripe)
+                        g = max(0, int(g * 0.42))
+                        b = max(0, int(b * 0.35) + 12)
+                    else:
+                        r = min(255, int(r * 1.04))
+                        g = max(0, int(g * 0.90))
+                        b = max(0, int(b * 0.82))
+                di = ((dy + y) * W + (dx + x)) * 4
+                px[di] = 2; px[di + 1] = r; px[di + 2] = g; px[di + 3] = b
+
+        if fr == 0:
+            def put(bx, by, col):
+                x0, y0 = dx + bx, dy + by
+                if 0 <= x0 < W and 0 <= y0 < H:
+                    di = (y0 * W + x0) * 4
+                    px[di] = 2; px[di + 1] = col[0]; px[di + 2] = col[1]; px[di + 3] = col[2]
+            def shd(bx, by):
+                x0, y0 = dx + bx, dy + by
+                if 0 <= x0 < W and 0 <= y0 < H and px[(y0 * W + x0) * 4] == 0:
+                    px[(y0 * W + x0) * 4] = 1
+            for sy in range(86, 94):
+                for sx in range(8, 28):
+                    shd(sx, sy)
+            for t in range(18):
+                put(8, 72 + t, (110, 68, 32)); put(9, 72 + t, (82, 48, 20))
+                put(21, 77 + t, (110, 68, 32)); put(22, 77 + t, (82, 48, 20))
+            for k in range(15):
+                rx = 8 + k; ry = 72 + (k * 5) // 14
+                put(rx, ry, (132, 84, 40)); put(rx, ry + 1, (92, 56, 26))
+            for k in range(2, 13):
+                rx = 8 + k; top_y = 74 + (k * 5) // 14
+                h_len = 11 + (2 if 4 <= k <= 10 else 0)
+                for j in range(h_len):
+                    if j == 0 or j == h_len - 1 or k in (2, 12):
+                        col = (118, 72, 34)
+                    elif 5 <= k <= 9 and 2 <= j <= 8:
+                        col = (212, 168, 108)
+                    else:
+                        col = (176, 124, 68)
+                    put(rx, top_y + j, col)
+            for ax, ay in [(27,49),(26,47),(25,45),(26,44),(28,48),(29,49),(30,50),
+                           (31,50),(32,49),(33,48),(34,47),(35,45),(34,44)]:
+                put(ax, ay, (225, 210, 175))
+                put(ax, ay + 1, (135, 118, 90))
+        return W, H, min_x, min_y, px
+
+    def save_raw(path, W, H, ox, oy, px):
+        with open(path, "wb") as f:
+            f.write(struct.pack("<4sHHhhI", b"S4RW", W, H, ox, oy, 0))
+            f.write(px)
+
+    done_p = f"{RAW_SPEC}/egypt_hunter_done.raw"
+    bld_p = f"{RAW_SPEC}/egypt_hunter_build.raw"
+    W0, H0, ox0, oy0, px0 = build_frame(0)
+    save_raw(done_p, W0, H0, ox0, oy0, px0)
+    W1, H1, ox1, oy1, px1 = build_frame(1)
+    save_raw(bld_p, W1, H1, ox1, oy1, px1)
+
+    if icon_wh is not None:
+        iw, ih = icon_wh
+        # Crop opaque pixels of done_p and fit neatly into (iw, ih) GUI icon!
+        x0, y0, x1, y1 = W0, H0, 0, 0
+        for y in range(H0):
+            for x in range(W0):
+                if px0[(y * W0 + x) * 4] == 2:
+                    if x < x0: x0 = x
+                    if y < y0: y0 = y
+                    if x + 1 > x1: x1 = x + 1
+                    if y + 1 > y1: y1 = y + 1
+        cw, ch = max(1, x1 - x0), max(1, y1 - y0)
+        sc = min((iw - 2) / cw, (ih - 2) / ch)
+        dw, dh = max(1, round(cw * sc)), max(1, round(ch * sc))
+        ox_i, oy_i = (iw - dw) // 2, (ih - dh) // 2
+        ipx = bytearray(iw * ih * 4)
+        for dy in range(dh):
+            sy = y0 + min(ch - 1, int(dy / sc))
+            for dx in range(dw):
+                sx = x0 + min(cw - 1, int(dx / sc))
+                si = (sy * W0 + sx) * 4
+                if px0[si] == 2:
+                    di = ((oy_i + dy) * iw + (ox_i + dx)) * 4
+                    ipx[di:di + 4] = px0[si:si + 4]
+        icon_p = f"{RAW_SPEC}/icon_egypt_hunter_{iw}x{ih}.raw"
+        save_raw(icon_p, iw, ih, 0, 0, ipx)
+        return icon_p
+    return done_p, bld_p
+
+
 def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, ref_slot=14):
     """Compile an S4 building GFX set matching ref_slot.*'s exact sil/jil/dil layout."""
     if out_name is None:
@@ -366,6 +491,16 @@ def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, re
             if nsub == 0 or (b == 0):
                 # Dummy slot 0 (1 frame)
                 mf.write(f"PAL {b}\nDIR\nFRAME_S3 {dat_path} 0 -1 0 0 1.45\nENDPAL\n")
+                continue
+            if s3_seq == -2:
+                done_raw, bld_raw = generate_egypt_hunter_raws()
+                mf.write(f"PAL {b}\nDIR\nFRAME_RAW {bld_raw} 1.45\nDIR\nFRAME_RAW {done_raw} 1.45\n")
+                for sub in range(2, nsub):
+                    if jil14[b] >= 20 and dil14[d0 + sub] == 0:
+                        mf.write("EMPTYDIR\n")
+                    else:
+                        mf.write(f"DIR\nFRAME_S3 {dat_path} -1 -1 -1 0 1.0\n")
+                mf.write("ENDPAL\n")
                 continue
             fcnt = d.sequence_frame_count("body", s3_seq)
             s_seq = s3_seq if s3_seq < n_shad else -1
@@ -977,49 +1112,55 @@ def patch_lobby_and_huds(only_nations=None):
     # Each S3 building has 3 size variants in S3_x4 (small/med/large: stride 3, starting at 0; pick the medium crisp one!)
     S3_GUI_BLDG = {
         "egypt": {
-            "Woodcutter": 1, "Forester": 4, "Lookout": 10, "Stonecutter": 7, "Coal Mine": 61,
-            "Iron Mine": 64, "Gold Mine": 67, "Sulfur Mine": 61, "Stone Mine": 7, "Sawmill": 22,
-            "Gold Smelter": 25, "Iron Smelter": 28, "Toolsmith": 31, "Weapon": 34, "Storage": 37,
-            "Small Tower": 73, "Large Tower": 76, "Castle": 79, "Small Residence": 94,
-            "Medium Residence": 91, "Large Residence": 88, "Grain Farm": 40, "Fisherman": 19,
-            "Grain Mill": 16, "Bakery": 43, "Waterworks": 49, "Pig": 52, "Animal": 52,
-            "Slaughterhouse": 55, "Vineyard": 46, "Marketplace": 106, "Small Temple": 100,
-            "Large Temple": 103, "Barracks": 97, "Vehicle Hall": 82, "Harbor": 85, "Shipyard": 85,
-            "Donkey Ranch": 109, "Healer's": 100, "Ammunition": 82,
+            "Woodcutter": 1, "Sawmill": 4, "Forester": 7, "Lookout": 10, "Bakery": 13,
+            "Grain Mill": 16, "Fisherman": 19, "Gold Smelter": 22, "Iron Smelter": 25,
+            "Weapon": 28, "Toolsmith": 31, "Storage": 34, "Grain Farm": 37, "Waterworks": 40, "Waterworker": 40,
+            "Stonecutter": 43, "Stone Mine": 43, "Coal Mine": 46, "Iron Mine": 49,
+            "Gold Mine": 52, "Sulfur Mine": 46, "Small Tower": 55, "Barracks": 58,
+            "Large Tower": 61, "Castle": 64, "Large Residence": 67, "Medium Residence": 70,
+            "Pig": 73, "Animal": 73, "Sheep": 73, "Slaughterhouse": 76, "Vineyard": 79,
+            "Donkey Ranch": 82, "Harbor": 85, "Small Temple": 88, "Vehicle Hall": 91,
+            "Ammunition": 91, "Ammo": 91, "Marketplace": 94, "Healer's": 97,
+            "Large Temple": 100, "Small Residence": 103, "Shipyard": 109,
+            "Hunter": "RAW_EGYPT_HUNTER",
         },
         "asian": {
-            "Woodcutter": 1, "Forester": 4, "Lookout": 10, "Stonecutter": 7, "Coal Mine": 61,
-            "Iron Mine": 64, "Gold Mine": 67, "Sulfur Mine": 70, "Stone Mine": 7, "Sawmill": 22,
-            "Gold Smelter": 25, "Iron Smelter": 28, "Toolsmith": 31, "Weapon": 34, "Storage": 37,
-            "Small Tower": 73, "Large Tower": 76, "Castle": 79, "Small Residence": 94,
-            "Medium Residence": 91, "Large Residence": 88, "Grain Farm": 40, "Fisherman": 19,
-            "Grain Mill": 16, "Bakery": 43, "Waterworks": 49, "Pig": 52, "Animal": 52,
-            "Slaughterhouse": 55, "Sunflower Farm": 46, "Sunflower Oil": 46, "Marketplace": 106,
-            "Small Temple": 100, "Large Temple": 103, "Barracks": 97, "Vehicle Hall": 82,
-            "Harbor": 85, "Shipyard": 85, "Donkey Ranch": 109, "Healer's": 100, "Ammunition": 82,
+            "Forester": 1, "Sawmill": 4, "Woodcutter": 7, "Lookout": 10, "Vehicle Hall": 13,
+            "Arrow Factory": 13, "Ammunition": 13, "Shipyard": 16, "Grain Mill": 19,
+            "Fisherman": 22, "Gold Smelter": 25, "Iron Smelter": 28, "Weapon": 31,
+            "Toolsmith": 34, "Storage": 37, "Waterworks": 40, "Waterworker": 40, "Bakery": 43,
+            "Stonecutter": 46, "Stone Mine": 46, "Sulfur Mine": 49, "Gold Mine": 52,
+            "Iron Mine": 55, "Small Tower": 58, "Goose": 61, "Pig": 61, "Animal": 61,
+            "Large Tower": 64, "Castle": 67, "Grain Farm": 70, "Sunflower Farm": 73,
+            "Small Residence": 76, "Medium Residence": 79, "Large Residence": 82,
+            "Small Temple": 85, "Large Temple": 88, "Donkey Ranch": 91, "Healer's": 94,
+            "Sunflower Oil": 97, "Oil Press": 97, "Marketplace": 100, "Hunter": 103,
+            "Slaughterhouse": 106, "Coal Mine": 109, "Barracks": 112, "Harbor": 115,
         },
         "amazon": {
-            "Woodcutter": 1, "Forester": 16, "Lookout": 10, "Stonecutter": 19, "Coal Mine": 52,
-            "Iron Mine": 55, "Gold Mine": 58, "Sulfur Mine": 61, "Stone Mine": 19, "Sawmill": 4,
-            "Gold Smelter": 22, "Iron Smelter": 25, "Toolsmith": 28, "Weapon": 31, "Storage": 34,
-            "Small Tower": 73, "Large Tower": 76, "Castle": 79, "Small Residence": 40,
-            "Medium Residence": 43, "Large Residence": 46, "Grain Farm": 49, "Fisherman": 88,
-            "Grain Mill": 67, "Bakery": 70, "Waterworks": 64, "Pig": 82, "Animal": 82,
-            "Slaughterhouse": 85, "Agave": 7, "Tequila": 13, "Marketplace": 97,
-            "Small Temple": 100, "Large Temple": 103, "Barracks": 94, "Vehicle Hall": 106,
-            "Harbor": 112, "Shipyard": 109, "Donkey Ranch": 91, "Healer's": 100, "Gunpowder": 13,
+            "Forester": 1, "Bakery": 4, "Stonecutter": 7, "Stone Mine": 7, "Lookout": 10,
+            "Waterworks": 13, "Waterworker": 13, "Woodcutter": 16, "Grain Mill": 19, "Fisherman": 22,
+            "Gold Smelter": 25, "Iron Smelter": 28, "Weapon": 31, "Toolsmith": 34,
+            "Storage": 37, "Hunter": 40, "Coal Mine": 43, "Sawmill": 46,
+            "Small Residence": 49, "Medium Residence": 52, "Large Residence": 55,
+            "Grain Farm": 58, "Small Tower": 61, "Donkey Ranch": 64, "Large Tower": 67,
+            "Castle": 70, "Goat": 73, "Pig": 73, "Animal": 73, "Slaughterhouse": 76,
+            "Iron Mine": 79, "Gold Mine": 82, "Sulfur Mine": 85, "Gunpowder": 88,
+            "Harbor": 91, "Healer's": 94, "Tequila": 97, "Small Temple": 100,
+            "Barracks": 103, "Marketplace": 106, "Large Temple": 109, "Vehicle Hall": 112,
+            "Shipyard": 115, "Agave": 118,
         },
         "s3roman": {
             "Woodcutter": 1, "Forester": 4, "Sawmill": 7, "Lookout": 10, "Slaughterhouse": 13,
             "Grain Mill": 16, "Fisherman": 19, "Gold Smelter": 22, "Iron Smelter": 25,
-            "Toolsmith": 28, "Weapon": 31, "Storage": 34, "Waterworks": 37, "Bakery": 40,
+            "Weapon": 28, "Toolsmith": 31, "Storage": 34, "Waterworks": 37, "Waterworker": 37, "Bakery": 40,
             "Stonecutter": 43, "Stone Mine": 43, "Coal Mine": 46, "Iron Mine": 49,
             "Gold Mine": 52, "Sulfur Mine": 46, "Small Tower": 55, "Shipyard": 58,
             "Large Tower": 61, "Castle": 64, "Grain Farm": 67, "Pig": 70, "Animal": 70,
-            "Small Residence": 73, "Medium Residence": 76, "Large Residence": 79,
-            "Vineyard": 82, "Harbor": 85, "Donkey Ranch": 88, "Healer's": 91,
+            "Sheep": 70, "Small Residence": 73, "Medium Residence": 76, "Large Residence": 79,
+            "Vineyard": 82, "Harbor": 85, "Donkey Ranch": 88, "Hunter": 91,
             "Barracks": 94, "Vehicle Hall": 97, "Marketplace": 100, "Small Temple": 103,
-            "Large Temple": 106, "Ammunition": 97,
+            "Large Temple": 106, "Healer's": 109, "Ammunition": 97, "Ammo": 97,
         },
     }
 
@@ -1069,7 +1210,11 @@ def patch_lobby_and_huds(only_nations=None):
                             for pid in (pic, pic2):
                                 if 0 < pid < len(gil_orig) and pid not in replaced:
                                     w, h = struct.unpack_from("<HH", g_orig, gil_orig[pid])
-                                    replaced[pid] = f"REPLACE_S3 {pid} {s3_gui_dat} {s3_idx} {w} {h}\n"
+                                    if s3_idx == "RAW_EGYPT_HUNTER":
+                                        icon_p = generate_egypt_hunter_raws(icon_wh=(w, h))
+                                        replaced[pid] = f"REPLACE_RAW {pid} {icon_p}\n"
+                                    else:
+                                        replaced[pid] = f"REPLACE_S3 {pid} {s3_gui_dat} {s3_idx} {w} {h}\n"
                             break
 
         mf_p = f"{SCRATCH}/patch_hud_{nation}.mf"

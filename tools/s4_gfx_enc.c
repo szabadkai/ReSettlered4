@@ -1016,8 +1016,11 @@ static int run_patch_gui(FILE *mf) {
         while (i < total) {
             Pix p = sp.px[i];
             if (p.tag == 0 || p.tag == 1) {
-                uint8_t tag = p.tag; int run = 0;
-                while (i < total && run < 255 && sp.px[i].tag == tag) { i++; run++; }
+                uint8_t tag = p.tag;
+                int max_run = sp.w - (int)(i % (size_t)sp.w);
+                if (max_run > 255) max_run = 255;
+                int run = 0;
+                while (i < total && run < max_run && sp.px[i].tag == tag) { i++; run++; }
                 buf_put8(&gfx, tag); buf_put8(&gfx, (uint8_t)run);
             } else {
                 int k = ((p.r >> 3) << 10) | ((p.g >> 3) << 5) | (p.b >> 3);
