@@ -102,6 +102,10 @@ def s4_gfx_path(name):
     return p if os.path.exists(p) else f"{S4_UNP}/Gfx/{name}"
 
 
+def s4_idx_prefix(slot):
+    return s4_gfx_path(f"{slot}.jil")[:-4]
+
+
 # ---------------- 1. Building Mappings (S4 Building ID 0..82 -> S3_x3 seq) ----------------
 # Verified visually against egypt_bldgs.png, asian_bldgs.png, amazon_bldgs.png!
 EGYPT_BLDG_MAP = {
@@ -118,11 +122,11 @@ EGYPT_BLDG_MAP = {
     11: 19, # GRAINFARM
     12: 25, # ANIMALRANCH
     13: 35, # DONKEYRANCH
-    14: 3,  # STONEMINE
+    14: -3, # STONEMINE (custom S3-palette Egyptian stone mine from seq 4)
     15: 5,  # IRONMINE
     16: 6,  # GOLDMINE
     17: 4,  # COALMINE
-    18: 4,  # SULFURMINE
+    18: -4, # SULFURMINE (custom S3-palette Egyptian sulfur mine from seq 6)
     19: 8,  # SMELTGOLD
     20: 9,  # SMELTIRON
     21: 10, # TOOLSMITH
@@ -132,7 +136,7 @@ EGYPT_BLDG_MAP = {
     25: 4,  # CHARCOALMAKER
     26: 33, # TRAININGCENTER
     27: 30, # HEALERHUT
-    28: 34, # AMMOMAKERHUT
+    28: -5, # AMMOMAKERHUT (custom S3-palette Egyptian ammo works from seq 34)
     29: 34, # GUNPOWDERMAKERHUT
     30: 1,  # LANDSCAPEMAKERHUT
     31: 46, # SHIPYARD
@@ -176,11 +180,11 @@ ASIAN_BLDG_MAP = {
     11: 18, # GRAINFARM
     12: 27, # ANIMALRANCH
     13: 35, # DONKEYRANCH
-    14: 3,  # STONEMINE
+    14: -3, # STONEMINE (custom S3-palette Asian stone mine from seq 4)
     15: 5,  # IRONMINE
     16: 23, # GOLDMINE
     17: 4,  # COALMINE
-    18: 23, # SULFURMINE
+    18: -4, # SULFURMINE (custom S3-palette Asian sulfur mine from seq 23)
     19: 6,  # SMELTGOLD
     20: 7,  # SMELTIRON
     21: 8,  # TOOLSMITH
@@ -190,7 +194,7 @@ ASIAN_BLDG_MAP = {
     25: 29, # CHARCOALMAKER
     26: 34, # TRAININGCENTER
     27: 30, # HEALERHUT
-    28: 37, # AMMOMAKERHUT (Arrow Factory -> Asian workshop)
+    28: -5, # AMMOMAKERHUT (custom S3-palette Asian arrow factory from seq 37)
     29: 29, # GUNPOWDERMAKERHUT
     30: 2,  # LANDSCAPEMAKERHUT
     31: 48, # SHIPYARD
@@ -236,7 +240,7 @@ AMAZON_BLDG_MAP = {
     11: 11, # GRAINFARM
     12: 25, # ANIMALRANCH
     13: 37, # DONKEYRANCH
-    14: 6,  # STONEMINE
+    14: -3, # STONEMINE (custom S3-palette Amazon stone mine from seq 28)
     15: 29, # IRONMINE
     16: 30, # GOLDMINE
     17: 28, # COALMINE
@@ -295,11 +299,11 @@ ROMAN_BLDG_MAP = {
     11: 20, # GRAINFARM
     12: 21, # ANIMALRANCH
     13: 35, # DONKEYRANCH
-    14: 3,  # STONEMINE
+    14: -3, # STONEMINE (custom S3-palette Roman stone mine from seq 4)
     15: 5,  # IRONMINE
     16: 6,  # GOLDMINE
     17: 4,  # COALMINE
-    18: 4,  # SULFURMINE
+    18: -4, # SULFURMINE (custom S3-palette Roman sulfur mine from seq 5)
     19: 8,  # SMELTGOLD
     20: 9,  # SMELTIRON
     21: 10, # TOOLSMITH
@@ -309,7 +313,7 @@ ROMAN_BLDG_MAP = {
     25: 33, # CHARCOALMAKER
     26: 29, # TRAININGCENTER
     27: 44, # HEALERHUT
-    28: 27, # AMMOMAKERHUT
+    28: -5, # AMMOMAKERHUT (custom S3-palette Roman ammo works from seq 27)
     29: 33, # GUNPOWDERMAKERHUT
     30: 7,  # LANDSCAPEMAKERHUT
     31: 34, # SHIPYARD
@@ -465,7 +469,258 @@ def generate_egypt_hunter_raws(icon_wh=None):
     return done_p, bld_p
 
 
-def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, ref_slot=14):
+def _crop_raw_icon(raw_w, raw_h, px0, iw, ih, out_path):
+    """Crop opaque pixels of an S4RW buffer and center-fit into (iw, ih) GUI icon."""
+    x0, y0, x1, y1 = raw_w, raw_h, 0, 0
+    for y in range(raw_h):
+        for x in range(raw_w):
+            if px0[(y * raw_w + x) * 4] == 2:
+                if x < x0: x0 = x
+                if y < y0: y0 = y
+                if x + 1 > x1: x1 = x + 1
+                if y + 1 > y1: y1 = y + 1
+    cw, ch = max(1, x1 - x0), max(1, y1 - y0)
+    sc = min((iw - 2) / cw, (ih - 2) / ch)
+    dw, dh = max(1, round(cw * sc)), max(1, round(ch * sc))
+    ox_i, oy_i = (iw - dw) // 2, (ih - dh) // 2
+    ipx = bytearray(iw * ih * 4)
+    for dy in range(dh):
+        sy = y0 + min(ch - 1, int(dy / sc))
+        for dx in range(dw):
+            sx = x0 + min(cw - 1, int(dx / sc))
+            si = (sy * raw_w + sx) * 4
+            if px0[si] == 2:
+                di = ((oy_i + dy) * iw + (ox_i + dx)) * 4
+                ipx[di:di + 4] = px0[si:si + 4]
+    with open(out_path, "wb") as f:
+        f.write(struct.pack("<4sHHhhI", b"S4RW", iw, ih, 0, 0, 0))
+        f.write(ipx)
+    return out_path
+
+
+_S4_ONLY_BLDG_BASES = {
+    ("roman",  "stonemine"):  ("Siedler3_13.f8007e01f.dat", 4),
+    ("egypt",  "stonemine"):  ("Siedler3_23.f8007e01f.dat", 4),
+    ("asian",  "stonemine"):  ("Siedler3_33.f8007e01f.dat", 4),
+    ("amazon", "stonemine"):  ("Siedler3_43.f8007e01f.dat", 28),
+    ("roman",  "sulfurmine"): ("Siedler3_13.f8007e01f.dat", 5),
+    ("egypt",  "sulfurmine"): ("Siedler3_23.f8007e01f.dat", 6),
+    ("asian",  "sulfurmine"): ("Siedler3_33.f8007e01f.dat", 23),
+    ("roman",  "ammomaker"):  ("Siedler3_13.f8007e01f.dat", 27),
+    ("egypt",  "ammomaker"):  ("Siedler3_23.f8007e01f.dat", 34),
+    ("asian",  "ammomaker"):  ("Siedler3_33.f8007e01f.dat", 37),
+}
+
+
+def generate_s4_only_building_raws(nation, kind, icon_wh=None):
+    """Build distinct S3-palette .raw sprites (done, build, optional HUD icon) for the
+    3 S4-only buildable structures that lack dedicated S3 models:
+      - stonemine  (all 4 nations): cool limestone quarry mine + dressed granite blocks
+      - sulfurmine (roman/egypt/asian): brimstone-tinted mine + vivid sulfur crystal piles
+      - ammomaker  (roman/egypt/asian): ordnance-trimmed workshop + boulders/bolts/fire-arrows
+    """
+    os.makedirs(RAW_SPEC, exist_ok=True)
+    dat_fn, base_seq = _S4_ONLY_BLDG_BASES[(nation, kind)]
+    d = s3_dat.S3Dat(f"{S3_GFX}/{dat_fn}")
+    n_shad = d.num_sequences("shadow")
+    fcnt = d.sequence_frame_count("body", base_seq)
+
+    def build_frame(fr):
+        use_fr = fr if fr < fcnt else 0
+        bf = d.decode_frame("body", base_seq, use_fr)
+        sf = d.decode_frame("shadow", base_seq, use_fr) if base_seq < n_shad else None
+        frames = [x for x in (sf, bf) if x is not None]
+        min_x = min(f.ox for f in frames)
+        min_y = min(f.oy for f in frames)
+        max_x = max(f.ox + f.w for f in frames)
+        max_y = max(f.oy + f.h for f in frames)
+        W, H = max_x - min_x, max_y - min_y
+        px = bytearray(W * H * 4)
+        if sf:
+            dx, dy = sf.ox - min_x, sf.oy - min_y
+            for y in range(sf.h):
+                for x in range(sf.w):
+                    if sf.pixels[y * sf.w + x]:
+                        px[((dy + y) * W + (dx + x)) * 4] = 1
+        dx, dy = bf.ox - min_x, bf.oy - min_y
+        for y in range(bf.h):
+            for x in range(bf.w):
+                v = bf.pixels[y * bf.w + x]
+                if v is None:
+                    continue
+                r, g, b = s3_dat.rgb565_to_rgb888(v)
+                if fr == 0:
+                    if kind == "stonemine":
+                        # Cool quarry slate/limestone tint (distinct from warm Coal Mine)
+                        lum = (r * 3 + g * 6 + b) // 10
+                        if y < int(bf.h * 0.68):
+                            r = min(255, int(r * 0.66 + lum * 0.30))
+                            g = min(255, int(g * 0.72 + lum * 0.30))
+                            b = min(255, int(b * 0.84 + lum * 0.34))
+                        else:
+                            r = min(255, int(r * 0.88 + 14))
+                            g = min(255, int(g * 0.90 + 14))
+                            b = min(255, int(b * 0.94 + 16))
+                    elif kind == "sulfurmine":
+                        # Warm brimstone-dusted eaves & sulfur-flecked lower rock
+                        if y < int(bf.h * 0.56) and r > b + 20:
+                            r = min(255, int(r * 1.12) + 12)
+                            g = min(255, int(g * 1.08) + 10)
+                            b = max(0, int(b * 0.58))
+                        elif y >= int(bf.h * 0.56) and abs(r - g) < 26 and r > 70:
+                            r = min(255, int(r * 1.14) + 16)
+                            g = min(255, int(g * 1.06) + 10)
+                            b = max(0, int(b * 0.52))
+                    elif kind == "ammomaker":
+                        # Deep ordnance crimson-iron roof trim (distinct from Vehicle Hall)
+                        if y < int(bf.h * 0.60):
+                            if nation == "asian" and b > r + 10:
+                                # Shift Asian Vehicle Hall's blue roof/door trim -> imperial crimson
+                                r, g, b = min(255, b + 52), max(0, int(g * 0.45)), max(0, int(r * 0.42))
+                            elif r > 95 and g > 55 and b < 110:
+                                r = min(255, int(r * 0.92) + 22)
+                                g = max(0, int(g * 0.46))
+                                b = max(0, int(b * 0.42))
+                di = ((dy + y) * W + (dx + x)) * 4
+                px[di] = 2; px[di + 1] = r; px[di + 2] = g; px[di + 3] = b
+
+        if fr == 0:
+            def put(bx, by, col):
+                x0, y0 = dx + bx, dy + by
+                if 0 <= x0 < W and 0 <= y0 < H:
+                    di = (y0 * W + x0) * 4
+                    px[di] = 2; px[di + 1] = col[0]; px[di + 2] = col[1]; px[di + 3] = col[2]
+
+            def shd(bx, by):
+                x0, y0 = dx + bx, dy + by
+                if 0 <= x0 < W and 0 <= y0 < H and px[(y0 * W + x0) * 4] == 0:
+                    px[(y0 * W + x0) * 4] = 1
+
+            def draw_stone_block(cx, cy, bw=10, bh=7):
+                for sy in range(cy + bh - 1, cy + bh + 3):
+                    for sx in range(cx - 1, cx + bw + 3):
+                        shd(sx, sy)
+                for j in range(bh):
+                    for i in range(bw):
+                        if j < 2:
+                            col = (224, 228, 232) if (i + j) % 3 else (204, 210, 218)
+                        elif i < bw // 2:
+                            col = (176, 182, 190) if j < bh - 1 else (132, 138, 148)
+                        else:
+                            col = (126, 132, 142) if j < bh - 1 else (92, 98, 108)
+                        if i == 0 or i == bw - 1 or j == 0 or j == bh - 1:
+                            col = (max(0, col[0] - 28), max(0, col[1] - 28), max(0, col[2] - 24))
+                        put(cx + i, cy + j, col)
+
+            def draw_sulfur_pile(cx, cy, rad=9):
+                for sy in range(cy + 1, cy + 6):
+                    for sx in range(cx - rad, cx + rad + 2):
+                        if (sx - cx) * (sx - cx) + (sy - cy - 2) * (sy - cy - 2) * 3 <= rad * rad:
+                            shd(sx, sy)
+                for dy_p in range(-rad, 4):
+                    hw = max(1, rad - abs(dy_p + 1) - (1 if dy_p < -3 else 0))
+                    for dx_p in range(-hw, hw + 1):
+                        # Faceted crystalline shading (bright top-left, deep ochre bottom-right)
+                        h = (dx_p * 5 + dy_p * 7) & 3
+                        if dy_p < -rad // 2 or (dx_p < 0 and dy_p < 0):
+                            col = (252, 238, 78) if h != 0 else (246, 218, 42)
+                        elif dx_p <= 1:
+                            col = (224, 192, 26) if h != 0 else (238, 212, 48)
+                        else:
+                            col = (164, 132, 18) if h != 0 else (188, 154, 24)
+                        put(cx + dx_p, cy + dy_p, col)
+
+            def draw_boulder(cx, cy, rad=5):
+                for dy_p in range(-rad, rad + 1):
+                    for dx_p in range(-rad, rad + 1):
+                        d2 = dx_p * dx_p + dy_p * dy_p
+                        if d2 <= rad * rad:
+                            if dx_p < -1 and dy_p < -1:
+                                col = (166, 170, 178)
+                            elif dx_p + dy_p <= 0:
+                                col = (118, 122, 132)
+                            elif d2 >= (rad - 1) * (rad - 1):
+                                col = (48, 52, 58)
+                            else:
+                                col = (78, 82, 92)
+                            put(cx + dx_p, cy + dy_p, col)
+
+            if kind == "stonemine":
+                # Stack of 3 dressed pale quarry granite blocks at the front apron
+                bx = int(bf.w * 0.22)
+                by = int(bf.h * 0.78)
+                draw_stone_block(bx, by, 12, 7)
+                draw_stone_block(bx + 11, by + 2, 12, 7)
+                draw_stone_block(bx + 5, by - 5, 11, 7)
+                # Second smaller cut block on right flank
+                draw_stone_block(int(bf.w * 0.66), int(bf.h * 0.77), 10, 6)
+            elif kind == "sulfurmine":
+                # Vivid crystalline sulfur-yellow mounds flanking the mine mouth
+                draw_sulfur_pile(int(bf.w * 0.28), int(bf.h * 0.80), 9)
+                draw_sulfur_pile(int(bf.w * 0.66), int(bf.h * 0.78), 7)
+                draw_sulfur_pile(int(bf.w * 0.48), int(bf.h * 0.84), 6)
+            elif kind == "ammomaker":
+                if nation in ("roman", "egypt"):
+                    # Pyramid of iron-grey catapult boulders in front of the bay
+                    cx = int(bf.w * 0.30)
+                    cy = int(bf.h * 0.80)
+                    for sx in range(cx - 12, cx + 16):
+                        for sy in range(cy + 3, cy + 9):
+                            shd(sx, sy)
+                    draw_boulder(cx - 7, cy + 2, 5)
+                    draw_boulder(cx + 2, cy + 3, 5)
+                    draw_boulder(cx + 10, cy + 2, 5)
+                    draw_boulder(cx - 3, cy - 4, 5)
+                    draw_boulder(cx + 6, cy - 4, 5)
+                    draw_boulder(cx + 2, cy - 10, 5)
+                else:
+                    # Asian Arrow Factory: quiver barrel packed with crimson-fletched fire arrows
+                    cx = int(bf.w * 0.58)
+                    cy = int(bf.h * 0.78)
+                    for sy in range(cy + 8, cy + 13):
+                        for sx in range(cx - 9, cx + 11):
+                            shd(sx, sy)
+                    # Barrel body
+                    for j in range(11):
+                        for i in range(-6, 7):
+                            if j in (2, 8):
+                                col = (72, 76, 84)  # iron hoop
+                            elif i < -1:
+                                col = (152, 98, 48)
+                            elif i < 3:
+                                col = (122, 76, 36)
+                            else:
+                                col = (88, 52, 24)
+                            put(cx + i, cy + j, col)
+                    # Bundle of golden shafts + bright crimson/flame fletching sticking out top
+                    for ax, h_a in [(-4, 10), (-2, 12), (0, 13), (2, 11), (4, 10)]:
+                        for k in range(h_a):
+                            put(cx + ax, cy - k, (216, 178, 96))
+                        # Crimson-gold fletching / fire tip
+                        for fx in (-1, 0, 1):
+                            put(cx + ax + fx, cy - h_a, (236, 56, 32))
+                            put(cx + ax + fx, cy - h_a - 1, (252, 198, 44) if fx == 0 else (204, 38, 24))
+        return W, H, min_x, min_y, px
+
+    def save_raw(path, W, H, ox, oy, px):
+        with open(path, "wb") as f:
+            f.write(struct.pack("<4sHHhhI", b"S4RW", W, H, ox, oy, 0))
+            f.write(px)
+
+    done_p = f"{RAW_SPEC}/{nation}_{kind}_done.raw"
+    bld_p = f"{RAW_SPEC}/{nation}_{kind}_build.raw"
+    W0, H0, ox0, oy0, px0 = build_frame(0)
+    save_raw(done_p, W0, H0, ox0, oy0, px0)
+    W1, H1, ox1, oy1, px1 = build_frame(1)
+    save_raw(bld_p, W1, H1, ox1, oy1, px1)
+    if icon_wh is not None:
+        iw, ih = icon_wh
+        icon_p = f"{RAW_SPEC}/icon_{nation}_{kind}_{iw}x{ih}.raw"
+        return _crop_raw_icon(W0, H0, px0, iw, ih, icon_p)
+    return done_p, bld_p
+
+
+def compile_buildings(slot_id, nation, dat_path, bmap, base_sprite_id, out_name=None, ref_slot=14):
     """Compile an S4 building GFX set matching ref_slot.*'s exact sil/jil/dil layout."""
     if out_name is None:
         out_name = str(slot_id)
@@ -492,8 +747,15 @@ def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, re
                 # Dummy slot 0 (1 frame)
                 mf.write(f"PAL {b}\nDIR\nFRAME_S3 {dat_path} 0 -1 0 0 1.45\nENDPAL\n")
                 continue
-            if s3_seq == -2:
-                done_raw, bld_raw = generate_egypt_hunter_raws()
+            if s3_seq in (-2, -3, -4, -5):
+                if s3_seq == -2:
+                    done_raw, bld_raw = generate_egypt_hunter_raws()
+                elif s3_seq == -3:
+                    done_raw, bld_raw = generate_s4_only_building_raws(nation, "stonemine")
+                elif s3_seq == -4:
+                    done_raw, bld_raw = generate_s4_only_building_raws(nation, "sulfurmine")
+                else:
+                    done_raw, bld_raw = generate_s4_only_building_raws(nation, "ammomaker")
                 mf.write(f"PAL {b}\nDIR\nFRAME_RAW {bld_raw} 1.45\nDIR\nFRAME_RAW {done_raw} 1.45\n")
                 for sub in range(2, nsub):
                     if jil14[b] >= 20 and dil14[d0 + sub] == 0:
@@ -535,40 +797,49 @@ def compile_buildings(slot_id, dat_path, bmap, base_sprite_id, out_name=None, re
     subprocess.check_call([ENC, "compile", mf_path])
 
 
-# ---------------- 2. Settler Mappings (S4 367 jobparts -> S3 20/21/22 + Custom Specialists) ----------------
-# Carrier good-carrying sequences verified from egypt_settlers.png / asian_settlers.png / amazon_settlers.png!
+# ---------------- 2. Settler Mappings (S4 367 jobparts -> S3 20/21/22 + S4-Templated Units) ----------------
+# Carrier good-carrying sequences audited frame-by-frame from carriers_{roman,egypt,asian,amazon}.png!
 CARRIER_GOOD_SEQ = {
     "egypt": {
         "BOARD": 1, "STONE": 2, "PIG": 3, "LOG": 4, "BREAD": 5, "COAL": 6, "GOLDORE": 7,
         "IRONORE": 8, "FISH": 9, "MEAT": 10, "GRAIN": 11, "FLOUR": 12, "IRONBAR": 13, "GOLDBAR": 14,
-        "WATER": 15, "SHOVEL": 16, "HAMMER": 17, "AXE": 18, "SCYTHE": 19, "SAW": 20, "PICKAXE": 21,
-        "ROD": 22, "BOW": 23, "SWORD": 24, "WINE": 56, "TEQUILA": 57, "MEAD": 56, "HONEY": 57,
-        "AGAVE": 58, "SUNFLOWER": 58, "SUNFLOWEROIL": 57, "AMMO": 6, "GUNPOWDER": 6,
-        "BATTLEAXE": 18, "BLOWGUN": 23, "BACKPACKCATAPULT": 23, "GOAT": 3, "SHEEP": 3, "ARMOR": 13,
+        "WATER": 15, "HAMMER": 16, "PICKAXE": 17, "ROD": 18, "SCYTHE": 19, "SAW": 20, "SHOVEL": 21,
+        "BOW": 22, "SPEAR": 23, "SWORD": 24, "MEAD": 35, "AXE": 36, "BATTLEAXE": 36,
+        "SUNFLOWER": 37, "TEQUILA": 56, "SUNFLOWEROIL": 56, "HONEY": 57, "AGAVE": 58,
+        "SULFUR": 59, "GUNPOWDER": 59, "WINE": 60, "AMMO": 6,
+        "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "EXPLOSIVEARROW": 22,
+        "GOAT": 3, "SHEEP": 3, "GOOSE": 3, "ARMOR": 13,
     },
     "asian": {
         "BOARD": 1, "PIG": 2, "BREAD": 3, "COAL": 4, "GOLDORE": 5, "IRONORE": 6, "FISH": 7,
-        "MEAT": 8, "GRAIN": 9, "IRONBAR": 10, "GOLDBAR": 11, "WATER": 12, "PICKAXE": 13, "HAMMER": 14,
-        "AXE": 15, "SCYTHE": 16, "SAW": 17, "SHOVEL": 18, "STONE": 19, "LOG": 20, "BOW": 21,
-        "SWORD": 23, "ROD": 22, "FLOUR": 29, "WINE": 37, "TEQUILA": 39, "MEAD": 37, "HONEY": 39,
-        "AGAVE": 36, "SUNFLOWER": 36, "SUNFLOWEROIL": 39, "AMMO": 4, "GUNPOWDER": 4,
-        "BATTLEAXE": 15, "BLOWGUN": 21, "BACKPACKCATAPULT": 21, "GOAT": 2, "SHEEP": 2, "ARMOR": 10,
+        "MEAT": 8, "GRAIN": 9, "IRONBAR": 10, "GOLDBAR": 11, "WATER": 12,
+        "HAMMER": 13, "PICKAXE": 14, "ROD": 15, "SCYTHE": 16, "SAW": 17, "SHOVEL": 18,
+        "STONE": 19, "LOG": 20, "BOW": 21, "SPEAR": 22, "SWORD": 23, "FLOUR": 28,
+        "AXE": 35, "BATTLEAXE": 35, "AGAVE": 36, "TEQUILA": 37, "SUNFLOWEROIL": 37,
+        "SULFUR": 38, "GUNPOWDER": 38, "HONEY": 39, "MEAD": 58, "SUNFLOWER": 59, "WINE": 60,
+        "AMMO": 4, "BLOWGUN": 21, "BACKPACKCATAPULT": 21, "EXPLOSIVEARROW": 21,
+        "GOAT": 2, "SHEEP": 2, "GOOSE": 2, "ARMOR": 10,
     },
     "amazon": {
+        # Note: 54, 57, 59, 60 are female Amazon carriers (55, 56, 58, 61 are male Roman placeholders!)
         "BOARD": 1, "STONE": 2, "PIG": 3, "LOG": 4, "BREAD": 5, "COAL": 6, "GOLDORE": 7,
         "IRONORE": 8, "FISH": 9, "MEAT": 10, "GRAIN": 11, "FLOUR": 12, "IRONBAR": 13, "GOLDBAR": 14,
-        "WATER": 15, "PICKAXE": 16, "HAMMER": 17, "AXE": 18, "SCYTHE": 19, "SAW": 20, "SHOVEL": 21,
-        "BOW": 22, "SWORD": 24, "ROD": 23, "WINE": 54, "TEQUILA": 54, "MEAD": 54, "HONEY": 55,
-        "AGAVE": 58, "SUNFLOWER": 58, "SUNFLOWEROIL": 54, "AMMO": 6, "GUNPOWDER": 6,
-        "BATTLEAXE": 18, "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "GOAT": 3, "SHEEP": 3, "ARMOR": 13,
+        "WATER": 15, "HAMMER": 16, "PICKAXE": 17, "ROD": 18, "SCYTHE": 19, "SAW": 20, "SHOVEL": 21,
+        "BOW": 22, "SPEAR": 23, "SWORD": 24, "AXE": 35, "BATTLEAXE": 35,
+        "MEAD": 54, "WINE": 54, "AGAVE": 57, "SUNFLOWER": 57,
+        "SULFUR": 59, "GUNPOWDER": 59, "TEQUILA": 60, "SUNFLOWEROIL": 60, "HONEY": 60,
+        "AMMO": 6, "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "EXPLOSIVEARROW": 22,
+        "GOAT": 3, "SHEEP": 3, "GOOSE": 3, "ARMOR": 13,
     },
     "roman": {
         "BOARD": 1, "STONE": 2, "PIG": 3, "LOG": 4, "BREAD": 5, "COAL": 6, "GOLDORE": 7,
         "IRONORE": 8, "FISH": 9, "MEAT": 10, "GRAIN": 11, "FLOUR": 12, "IRONBAR": 13, "GOLDBAR": 14,
-        "WATER": 15, "HAMMER": 16, "PICKAXE": 17, "SAW": 18, "SCYTHE": 19, "ROD": 20, "SHOVEL": 21,
-        "BOW": 22, "SPEAR": 23, "SWORD": 24, "AXE": 35, "WINE": 54, "MEAD": 55, "HONEY": 56,
-        "TEQUILA": 57, "AGAVE": 58, "SUNFLOWER": 58, "SUNFLOWEROIL": 57, "AMMO": 59, "GUNPOWDER": 59,
-        "BATTLEAXE": 35, "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "GOAT": 3, "SHEEP": 3, "ARMOR": 13,
+        "WATER": 15, "HAMMER": 16, "PICKAXE": 17, "ROD": 18, "SCYTHE": 19, "SAW": 20, "SHOVEL": 21,
+        "BOW": 22, "SPEAR": 23, "SWORD": 24, "AXE": 35, "BATTLEAXE": 35,
+        "WINE": 54, "MEAD": 55, "TEQUILA": 56, "SUNFLOWEROIL": 56,
+        "SUNFLOWER": 57, "HONEY": 57, "AGAVE": 58, "SULFUR": 59, "GUNPOWDER": 59,
+        "AMMO": 6, "BLOWGUN": 22, "BACKPACKCATAPULT": 22, "EXPLOSIVEARROW": 22,
+        "GOAT": 3, "SHEEP": 3, "GOOSE": 3, "ARMOR": 13,
     },
 }
 
@@ -714,10 +985,122 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
 
     acts = DAT21_ACTIONS[nation]
 
+    # Pre-load native S4 settler template index tables (slots 20=Roman, 22=Maya, 24=Trojan)
+    # so S4-only units emit exact native S4 frame counts with per-nation restyling!
+    s4_tpl_tables = {}
+    for tslot in (20, 22, 24):
+        s4_tpl_tables[tslot] = (
+            r32_table(s4_gfx_path(f"{tslot}.jil")),
+            r32_table(s4_gfx_path(f"{tslot}.dil")),
+            r32_table(s4_gfx_path(f"{tslot}.gil")),
+        )
+
+    def s4_tpl_nf(tslot, src_j, src_d):
+        tjil, tdil, tgil = s4_tpl_tables[tslot]
+        if src_j < 0 or src_j >= len(tjil) or tjil[src_j] < 20:
+            return 0
+        d0 = (tjil[src_j] - 20) // 4
+        if d0 + src_d >= len(tdil) or tdil[d0 + src_d] < 20:
+            return 0
+        g0 = (tdil[d0 + src_d] - 20) // 4
+        g1 = len(tgil)
+        for k in range(d0 + src_d + 1, len(tdil)):
+            if tdil[k] >= 20:
+                g1 = (tdil[k] - 20) // 4
+                break
+        return max(0, g1 - g0)
+
+    def emit_s4_tpl(mf_out, j_idx, tslot, src_j, style, scale=0.90, fixed_dir=None):
+        gfx_p = s4_gfx_path(f"{tslot}.gfx")
+        idx_p = s4_idx_prefix(tslot)
+        mf_out.write(f"PAL {j_idx}\n")
+        for s4_d in range(6):
+            src_d = fixed_dir if fixed_dir is not None else s4_d
+            nf = max(1, s4_tpl_nf(tslot, src_j, src_d))
+            mf_out.write("DIR\n")
+            for fr in range(nf):
+                mf_out.write(f"FRAME_S4 {gfx_p} {idx_p} {src_j} {src_d} {fr} {scale:.2f} {style}\n")
+        mf_out.write("ENDPAL\n")
+
+    # Audited per-good worker sub-animation indices into dat21 w_seqs
+    def worker_sub_idx(nm):
+        if nm == "WC_WALK_LOG": return 11
+        if nm == "ST_WALK": return 7
+        if nm in ("ST_HACK", "ST_PICKUP"): return 8
+        if nm == "ST_WALK_STONE": return 9
+        if nm in ("F_WALK_TREE", "F_PLANT_SMALLTREE"): return 13
+        if nm in ("SW_WALK_BOARD", "SW_PICKUP_BOARD"): return 1
+        if nm in ("SW_WALK_LOG", "SW_PICKUP_LOG"): return 2
+        if nm.startswith("M_"):
+            if "COAL" in nm: return 18
+            if "GOLD" in nm: return 19
+            if "IRON" in nm or "STONE" in nm or "SULFUR" in nm: return 20
+            return 23 if nation == "amazon" else 21
+        if nm.startswith("SME_"):
+            if "GOLD" in nm: return {"roman": 24, "egypt": 30, "asian": 30, "amazon": 26}[nation]
+            if "IRON" in nm or "COAL" in nm: return {"roman": 27, "egypt": 33, "asian": 32, "amazon": 29}[nation]
+            return {"roman": 23, "egypt": 29, "asian": 29, "amazon": 25}[nation]
+        if nm.startswith("MI_"):
+            if "GRAIN" in nm: return {"roman": 29, "egypt": 25, "asian": 25, "amazon": 31}[nation]
+            if "FLOUR" in nm: return {"roman": 30, "egypt": 24, "asian": 24, "amazon": 32}[nation]
+            return {"roman": 28, "egypt": 23, "asian": 23, "amazon": 30}[nation]
+        if nm.startswith("BU_"):
+            if "MEAT" in nm: return {"roman": 32, "egypt": 28, "asian": 28, "amazon": 35}[nation]
+            if "ANIMAL" in nm: return {"roman": 33, "egypt": 27, "asian": 27, "amazon": 34}[nation]
+            return {"roman": 31, "egypt": 26, "asian": 26, "amazon": 33}[nation]
+        if nm.startswith("FG_"):
+            if "GRAIN" in nm or "SEED" in nm: return {"roman": 34, "egypt": 35, "asian": 34, "amazon": 36}[nation]
+            if "SCYTHE" in nm or "CUT" in nm: return {"roman": 37, "egypt": 38, "asian": 37, "amazon": 39}[nation]
+            return {"roman": 35, "egypt": 36, "asian": 35, "amazon": 37}[nation]
+        if nm.startswith("FI_"):
+            if "FISH" in nm: return {"roman": 39, "egypt": 40, "asian": 39, "amazon": 41}[nation]
+            return {"roman": 38, "egypt": 39, "asian": 38, "amazon": 40}[nation]
+        if nm.startswith("BA_"):
+            off = 2 if nation == "amazon" else 0
+            if nm == "BA_WALK": return 46 + off
+            if "SHOVEL" in nm: return 41 + off
+            if "DOUGH" in nm: return 42 + off
+            if "BREAD" in nm: return 43 + off
+            if "FLOUR" in nm: return 44 + off
+            if "WATER" in nm: return 45 + off
+            return 41 + off
+        if nm.startswith("W_"):
+            if nation == "amazon":
+                if "FULL" in nm or "PICKUP" in nm or "GET" in nm: return 56
+                if nm == "W_WALK": return 55
+                return 54
+            if nation == "roman":
+                return 48 if ("FULL" in nm or "PICKUP" in nm or "GET" in nm) else 47
+            return 47
+        if nm.startswith("FA_"):
+            if "FOOD" in nm or "FEED" in nm: return {"roman": 50, "egypt": 49, "asian": 49, "amazon": 52}[nation]
+            if "GRAIN" in nm: return {"roman": 51, "egypt": 50, "asian": 50, "amazon": 53}[nation]
+            if "WATER" in nm: return {"roman": 52, "egypt": 51, "asian": 51, "amazon": 51}[nation]
+            return {"roman": 49, "egypt": 48, "asian": 48, "amazon": 49}[nation]
+        if nm.startswith("V_"):
+            if nation == "roman":
+                if "WINE" in nm: return 57
+                if "WORK" in nm or "FILL" in nm: return 56
+                return 55
+            if nation == "egypt":
+                if "WINE" in nm: return 59
+                if "WORK" in nm or "GRAPE" in nm: return 56
+                return 55
+        if nm.startswith("SFF_") and nation == "asian":
+            return 61 if nm == "SFF_WALK" else 60
+        if nm.startswith("SOM_") and nation == "asian":
+            return 64 if "OIL" in nm else 63
+        if nm.startswith("AF_") and nation == "amazon":
+            return 74
+        if nm.startswith("TM_") and nation == "amazon":
+            if "WATER" in nm: return 77
+            return 75
+        return None
+
     # Map profession prefix -> (dat_path, body_seq, torso_seq, shad_seq, is_custom_spec)
     cgoods = CARRIER_GOOD_SEQ[nation]
     mf_path = f"{SCRATCH}/settler_{out_name}.mf"
-    stats = {"spec": 0, "sol": 0, "donkey": 0, "carrier": 0, "worker": 0, "fallback": 0}
+    stats = {"s4tpl": 0, "sol": 0, "donkey": 0, "carrier": 0, "worker": 0, "fallback": 0}
     with open(mf_path, "w") as mf:
         mf.write(f"SET settler {MOD}/Gfx/{out_name} 3a 67 367 {base_sprite_id}\n")
         for i in range(67):
@@ -734,47 +1117,55 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 mf.write("ENDPAL\n")
                 continue
 
-            # Determine source animation!
-            # 1. Custom Bespoke Specialists! (S4 jobparts: MEL01..03_, BCL01..03_, BGWL01..03_)
-            spec_match = None
-            m_spec = None
-            if nation == "egypt":
-                m_spec = re.match(r"^MEL0([123])_", name)
-                if m_spec:
-                    act = "fight" if ("HEAL" in name or "FIGHT" in name or "WORK" in name) else "walk"
-                    spec_match = ("egypt", int(m_spec.group(1)), act)
-            elif nation == "asian":
-                m_spec = re.match(r"^BCL0([123])_", name)
-                if m_spec:
-                    act = "fight" if ("FIGHT" in name or "SHOOT" in name) else "walk"
-                    spec_match = ("asian", int(m_spec.group(1)), act)
-            elif nation == "amazon":
-                m_spec = re.match(r"^BGWL0([123])_", name)
-                if m_spec:
-                    act = "fight" if ("FIGHT" in name or "SHOOT" in name) else "walk"
-                    spec_match = ("amazon", int(m_spec.group(1)), act)
-
-            if spec_match:
-                stats["spec"] += 1
-                snat, stier, sact = spec_match
-                mf.write(f"PAL {j}\n")
-                for s4_d in range(6):
-                    mf.write("DIR\n")
-                    for fr in range(12):
-                        mf.write(f"FRAME_RAW {RAW_SPEC}/{snat}_spec{stier}_{sact}_d{s4_d}_f{fr:02d}.raw 1.5\n")
-                mf.write("ENDPAL\n")
+            # 0. Ambient death spirits (A01_FLY, A02_FLY, A03_FLY): native S4 floating spirits (dir 2)!
+            if name in ("A01_FLY", "A02_FLY", "A03_FLY"):
+                stats["s4tpl"] += 1
+                emit_s4_tpl(mf, j, 20, j, "none", scale=1.0, fixed_dir=2)
                 continue
 
-            # 1b. S3 Roman Medic (MEL01..03_): authentic S3 Roman Priest walk + golden healing spell cast
-            if nation == "roman" and re.match(r"^MEL0([123])_", name) and w_seqs:
-                stats["spec"] += 1
-                if "HEAL" in name or "FIGHT" in name or "WORK" in name:
-                    emit_d21_perdir(mf, j, acts["pri_cast"])
+            # 1. S4-Only Units & Specialists via native S4 sprite templates restyled per S3 nation!
+            s4_match = None
+            m_mel = re.match(r"^MEL0([123])_", name)
+            m_bcl = re.match(r"^BCL0([123])_", name)
+            m_bgw = re.match(r"^BGWL0([123])_", name)
+            if m_mel and nation in ("roman", "egypt"):
+                tier = int(m_mel.group(1))
+                src_j = {261: 258, 265: 262}.get(j, j)
+                s4_match = (20, src_j, f"{nation}_med{tier}")
+            elif m_bcl and nation == "asian":
+                tier = int(m_bcl.group(1))
+                src_j = {346: 344, 349: 347}.get(j, j)
+                s4_match = (24, src_j, f"asian_bcl{tier}")
+            elif m_bgw and nation == "amazon":
+                tier = int(m_bgw.group(1))
+                src_j = {283: 281}.get(j, j)
+                s4_match = (22, src_j, f"amazon_bgw{tier}")
+            elif name.startswith("H_"):
+                if nation == "roman":    s4_match = (20, j, "roman")
+                elif nation == "egypt":  s4_match = (22, j, "egypt")
+                elif nation == "asian":  s4_match = (20, j, "asian")
+                elif nation == "amazon": s4_match = (24, 93 if j == 94 else j, "amazon")
+            elif name.startswith("GA_"):
+                st = {"roman": "roman", "egypt": "egypt", "asian": "asian_ga", "amazon": "amazon"}[nation]
+                s4_match = (20, j, st)
+            elif name.startswith("SA_"):
+                st = {"roman": "roman", "egypt": "egypt_sa", "asian": "asian_sa", "amazon": "amazon"}[nation]
+                s4_match = (20, j, st)
+            elif name.startswith("AM_") and nation != "amazon":
+                # Amazon uses authentic S3 female Alchemist (w67); Roman/Egypt/Asian use restyled S4 templates
+                if nation == "asian":
+                    s4_match = (24, j, "asian")
                 else:
-                    emit_d21_walk(mf, j, acts["pri_walk"])
+                    src_j = {176: 175, 177: 175, 180: 179, 181: 179}.get(j, j)
+                    s4_match = (20, src_j, nation)
+
+            if s4_match:
+                stats["s4tpl"] += 1
+                tslot, src_j, style = s4_match
+                emit_s4_tpl(mf, j, tslot, src_j, style, scale=0.90)
                 continue
 
-            # 2. Soldiers & Hunter (SML01..03 Swordsman, BML01..03 Bowman, SQL_ Squad Leader = Spearman L3, H_ Hunter = Bowman L1)
+            # 2. Soldiers (SML01..03 Swordsman, BML01..03 Bowman, SQL_ Squad Leader = Spearman L3)
             sol_k = None
             m_sm = re.match(r"^SML0([123])_", name)
             m_bm = re.match(r"^BML0([123])_", name)
@@ -786,8 +1177,6 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 sol_k = (15 + t) if ("FIGHT" in name or "SHOOT" in name or "THROW" in name) else (6 + t)
             elif name.startswith("SQL_") or re.match(r"^(AWL0|BGWL0|BCL0|MEL0)[123]_", name):
                 sol_k = 14 if ("FIGHT" in name or "HEAL" in name) else 5  # Spearman L3 as Squad Leader / cross-race fallback
-            elif name.startswith("H_"):
-                sol_k = 15 if "SHOOT" in name else 6  # Hunter uses Bowman L1 sprite
             elif "DIE" in name and any(name.startswith(p) for p in ("SML", "BML", "SQL", "MEL", "AWL", "BGWL", "BCL", "PR_", "TH_", "P_")):
                 sol_k = 18
 
@@ -926,6 +1315,16 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 emit_d21_perdir(mf, j, acts["bld_work"])
                 continue
 
+            # 4d. Audited S3 per-good worker sub-animations (log, stone, board, ores, bars, flour, bread, water, etc.)
+            sub_wi = worker_sub_idx(name)
+            if sub_wi is not None and w_seqs:
+                cand = wseq(sub_wi)
+                cand_t = cand - t21_off
+                if 0 <= cand_t < nt21 and d21.sequence_frame_count("torso", cand_t) == d21.sequence_frame_count("body", cand):
+                    stats["worker"] += 1
+                    emit_d21_walk(mf, j, cand)
+                    continue
+
             # 5. Distinct S3 Workers (exact S4 jobpart prefixes, longest-prefix-first!)
             # Visually verified per-tribe from Siedler3_{11,21,31,41} contact sheets.
             if nation == "roman":
@@ -936,7 +1335,7 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                     ("FI_", 38), ("MI_", 28), ("MM_", 56), ("BA_", 41), ("BU_", 31),
                     ("BK_", 55), ("HE_", 61), ("CO_", 59), ("AM_", 15), ("VM_", 58),
                     ("AF_", 55), ("TM_", 56), ("PR_", 61), ("TH_", 65), ("GA_", 12),
-                    ("LS_", 7), ("TS_", 15), ("DG_", 63), ("MF_", 28), ("SHM_", 61),
+                    ("LS_", 7), ("TS_", 61), ("DG_", 63), ("MF_", 28), ("SHM_", 61),
                     ("SS_", 63), ("MCM_", 15),
                     ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 47), ("M_", 18),
                     ("S_", 15), ("V_", 55), ("P_", 63), ("G_", 14),
@@ -1025,19 +1424,19 @@ def compile_vehicles(slot_id, nation, base_sprite_id, out_name=None, ref_slot=34
     if nation == "roman":
         wm_dat = f"{S3_GFX}/Siedler3_12.f8007e01f.dat"
         wm_seqs = [2, 3, 4, 5, 6, 7]  # 6 directions of S3 Roman Catapult!
-        ship_dat, ship_seq, ferry_seq = d36_p, 7, 3
+        ship_dat, warship_seq, transport_seq, ferry_seq = d36_p, 3, 7, 3
     elif nation == "egypt":
         wm_dat = f"{S3_GFX}/Siedler3_22.f8007e01f.dat"
         wm_seqs = [2, 3, 4, 5, 6, 7]  # 6 directions of Egyptian Ballista!
-        ship_dat, ship_seq, ferry_seq = d36_p, 10, 13
+        ship_dat, warship_seq, transport_seq, ferry_seq = d36_p, 11, 11, 15
     elif nation == "asian":
         wm_dat = f"{S3_GFX}/Siedler3_32.f8007e01f.dat"
         wm_seqs = [2, 3, 4, 5, 6, 7]  # 6 directions of Asian Cannon!
-        ship_dat, ship_seq, ferry_seq = d36_p, 18, 21
+        ship_dat, warship_seq, transport_seq, ferry_seq = d36_p, 23, 19, 27
     else:
         wm_dat = f"{S3_GFX}/siedler3_42.f8007e01f.dat"
         wm_seqs = [0, 1, 2, 3, 4, 5]  # 6 directions of Amazon War Gong!
-        ship_dat, ship_seq, ferry_seq = d46_p, 0, 3
+        ship_dat, warship_seq, transport_seq, ferry_seq = d46_p, 7, 7, 3
 
     d_wm = s3_dat.S3Dat(wm_dat)
     d_sh = s3_dat.S3Dat(ship_dat)
@@ -1056,14 +1455,14 @@ def compile_vehicles(slot_id, nation, base_sprite_id, out_name=None, ref_slot=34
                 if j == 0:
                     mf.write(f"FRAME_S3 {wm_dat} {wm_seqs[s3_d]} -1 -1 0 1.45\n")
                 elif 1 <= j <= 9:  # WARSHIP
-                    fc = max(1, d_sh.sequence_frame_count("body", ship_seq))
-                    mf.write(f"FRAME_S3 {ship_dat} {ship_seq} -1 -1 {s3_d % fc} 1.45\n")
+                    fc = max(1, d_sh.sequence_frame_count("body", warship_seq))
+                    mf.write(f"FRAME_S3 {ship_dat} {warship_seq} -1 -1 {s3_d % fc} 1.45\n")
                 elif 10 <= j <= 18:  # FERRY
                     fc = max(1, d_sh.sequence_frame_count("body", ferry_seq))
                     mf.write(f"FRAME_S3 {ship_dat} {ferry_seq} -1 -1 {s3_d % fc} 1.45\n")
                 elif 19 <= j <= 27:  # TRANSPORTSHIP
-                    fc = max(1, d_sh.sequence_frame_count("body", ship_seq))
-                    mf.write(f"FRAME_S3 {ship_dat} {ship_seq} -1 -1 {s3_d % fc} 1.45\n")
+                    fc = max(1, d_sh.sequence_frame_count("body", transport_seq))
+                    mf.write(f"FRAME_S3 {ship_dat} {transport_seq} -1 -1 {s3_d % fc} 1.45\n")
                 elif 28 <= j <= 36:  # WARMACHINE
                     sq = wm_seqs[s3_d]
                     fc = max(1, d_wm.sequence_frame_count("body", sq))
@@ -1115,21 +1514,21 @@ def patch_lobby_and_huds(only_nations=None):
             "Woodcutter": 1, "Sawmill": 4, "Forester": 7, "Lookout": 10, "Bakery": 13,
             "Grain Mill": 16, "Fisherman": 19, "Gold Smelter": 22, "Iron Smelter": 25,
             "Weapon": 28, "Toolsmith": 31, "Storage": 34, "Grain Farm": 37, "Waterworks": 40, "Waterworker": 40,
-            "Stonecutter": 43, "Stone Mine": 43, "Coal Mine": 46, "Iron Mine": 49,
-            "Gold Mine": 52, "Sulfur Mine": 46, "Small Tower": 55, "Barracks": 58,
+            "Stonecutter": 43, "Stone Mine": "RAW_STONEMINE", "Coal Mine": 46, "Iron Mine": 49,
+            "Gold Mine": 52, "Sulfur Mine": "RAW_SULFURMINE", "Small Tower": 55, "Barracks": 58,
             "Large Tower": 61, "Castle": 64, "Large Residence": 67, "Medium Residence": 70,
             "Pig": 73, "Animal": 73, "Sheep": 73, "Slaughterhouse": 76, "Vineyard": 79,
             "Donkey Ranch": 82, "Harbor": 85, "Small Temple": 88, "Vehicle Hall": 91,
-            "Ammunition": 91, "Ammo": 91, "Marketplace": 94, "Healer's": 97,
+            "Ammunition": "RAW_AMMOMAKER", "Ammo": "RAW_AMMOMAKER", "Marketplace": 94, "Healer's": 97,
             "Large Temple": 100, "Small Residence": 103, "Shipyard": 109,
             "Hunter": "RAW_EGYPT_HUNTER",
         },
         "asian": {
             "Forester": 1, "Sawmill": 4, "Woodcutter": 7, "Lookout": 10, "Vehicle Hall": 13,
-            "Arrow Factory": 13, "Ammunition": 13, "Shipyard": 16, "Grain Mill": 19,
+            "Arrow Factory": "RAW_AMMOMAKER", "Ammunition": "RAW_AMMOMAKER", "Shipyard": 16, "Grain Mill": 19,
             "Fisherman": 22, "Gold Smelter": 25, "Iron Smelter": 28, "Weapon": 31,
             "Toolsmith": 34, "Storage": 37, "Waterworks": 40, "Waterworker": 40, "Bakery": 43,
-            "Stonecutter": 46, "Stone Mine": 46, "Sulfur Mine": 49, "Gold Mine": 52,
+            "Stonecutter": 46, "Stone Mine": "RAW_STONEMINE", "Sulfur Mine": "RAW_SULFURMINE", "Gold Mine": 52,
             "Iron Mine": 55, "Small Tower": 58, "Goose": 61, "Pig": 61, "Animal": 61,
             "Large Tower": 64, "Castle": 67, "Grain Farm": 70, "Sunflower Farm": 73,
             "Small Residence": 76, "Medium Residence": 79, "Large Residence": 82,
@@ -1138,7 +1537,7 @@ def patch_lobby_and_huds(only_nations=None):
             "Slaughterhouse": 106, "Coal Mine": 109, "Barracks": 112, "Harbor": 115,
         },
         "amazon": {
-            "Forester": 1, "Bakery": 4, "Stonecutter": 7, "Stone Mine": 7, "Lookout": 10,
+            "Forester": 1, "Bakery": 4, "Stonecutter": 7, "Stone Mine": "RAW_STONEMINE", "Lookout": 10,
             "Waterworks": 13, "Waterworker": 13, "Woodcutter": 16, "Grain Mill": 19, "Fisherman": 22,
             "Gold Smelter": 25, "Iron Smelter": 28, "Weapon": 31, "Toolsmith": 34,
             "Storage": 37, "Hunter": 40, "Coal Mine": 43, "Sawmill": 46,
@@ -1154,25 +1553,66 @@ def patch_lobby_and_huds(only_nations=None):
             "Woodcutter": 1, "Forester": 4, "Sawmill": 7, "Lookout": 10, "Slaughterhouse": 13,
             "Grain Mill": 16, "Fisherman": 19, "Gold Smelter": 22, "Iron Smelter": 25,
             "Weapon": 28, "Toolsmith": 31, "Storage": 34, "Waterworks": 37, "Waterworker": 37, "Bakery": 40,
-            "Stonecutter": 43, "Stone Mine": 43, "Coal Mine": 46, "Iron Mine": 49,
-            "Gold Mine": 52, "Sulfur Mine": 46, "Small Tower": 55, "Shipyard": 58,
+            "Stonecutter": 43, "Stone Mine": "RAW_STONEMINE", "Coal Mine": 46, "Iron Mine": 49,
+            "Gold Mine": 52, "Sulfur Mine": "RAW_SULFURMINE", "Small Tower": 55, "Shipyard": 58,
             "Large Tower": 61, "Castle": 64, "Grain Farm": 67, "Pig": 70, "Animal": 70,
             "Sheep": 70, "Small Residence": 73, "Medium Residence": 76, "Large Residence": 79,
             "Vineyard": 82, "Harbor": 85, "Donkey Ranch": 88, "Hunter": 91,
             "Barracks": 94, "Vehicle Hall": 97, "Marketplace": 100, "Small Temple": 103,
-            "Large Temple": 106, "Healer's": 109, "Ammunition": 97, "Ammo": 97,
+            "Large Temple": 106, "Healer's": 109, "Ammunition": "RAW_AMMOMAKER", "Ammo": "RAW_AMMOMAKER",
         },
     }
 
+    # S4-templated unit portrait icons (30x47) rendered directly from restyled S4 templates!
+    S4_HUD_UNIT_TPL = {
+        "egypt": [
+            ("Medic Level 3", 20, 262, "egypt_med3"),
+            ("Medic Level 2", 20, 258, "egypt_med2"),
+            ("Medic",         20, 254, "egypt_med1"),
+            ("Hunter",        22,  91, "egypt"),
+            ("Gardener",      20, 308, "egypt"),
+            ("Saboteur",      20, 290, "egypt_sa"),
+            ("Ammo Maker",    20, 174, "egypt"),
+        ],
+        "asian": [
+            ("Level 3 Backpack Catapultist", 24, 347, "asian_bcl3"),
+            ("Level 2 Backpack Catapultist", 24, 344, "asian_bcl2"),
+            ("Backpack Catapultist",         24, 341, "asian_bcl1"),
+            ("Hunter",                       20,  91, "asian"),
+            ("Gardener",                     20, 308, "asian_ga"),
+            ("Saboteur",                     20, 290, "asian_sa"),
+            ("Ammo Maker",                   24, 174, "asian"),
+        ],
+        "amazon": [
+            ("Blowgun Warrior Level 3", 22, 281, "amazon_bgw3"),
+            ("Blowgun Warrior Level 2", 22, 278, "amazon_bgw2"),
+            ("Blowgun Warrior",         22, 275, "amazon_bgw1"),
+            ("Hunter",                  24,  91, "amazon"),
+            ("Gardener",                20, 308, "amazon"),
+            ("Saboteur",                20, 290, "amazon"),
+            ("Gunpowder Maker",        -41,  67, "RAW_AMZ_ALCHEMIST"),
+        ],
+        "s3roman": [
+            ("Medic Level 3", 20, 262, "roman_med3"),
+            ("Medic Level 2", 20, 258, "roman_med2"),
+            ("Medic",         20, 254, "roman_med1"),
+            ("Hunter",        20,  91, "roman"),
+            ("Gardener",      20, 308, "roman"),
+            ("Saboteur",      20, 290, "roman"),
+            ("Ammo Maker",    20, 174, "roman"),
+        ],
+    }
+
     hud_specs = [
-        ("egypt",   "9",  "GUISetRomans.DAT",  f"{S3_GFX}/Siedler3_24.f8007e01f.dat", "Medic"),
-        ("asian",   "39", "GUISetTrojans.DAT", f"{S3_GFX}/Siedler3_34.f8007e01f.dat", "Backpack Catapultist"),
-        ("amazon",  "29", "GUISetMayas.DAT",   f"{S3_GFX}/Siedler3_44.f8007e01f.dat", "Blowgun Warrior"),
-        ("s3roman", "9",  "GUISetRomans.DAT",  f"{S3_GFX}/Siedler3_14.f8007e01f.dat", None),
+        ("egypt",   "9",  "GUISetRomans.DAT",  f"{S3_GFX}/Siedler3_24.f8007e01f.dat"),
+        ("asian",   "39", "GUISetTrojans.DAT", f"{S3_GFX}/Siedler3_34.f8007e01f.dat"),
+        ("amazon",  "29", "GUISetMayas.DAT",   f"{S3_GFX}/Siedler3_44.f8007e01f.dat"),
+        ("s3roman", "9",  "GUISetRomans.DAT",  f"{S3_GFX}/Siedler3_14.f8007e01f.dat"),
     ]
     if only_nations is not None:
         hud_specs = [h for h in hud_specs if h[0] in only_nations]
-    for nation, base_slot, guiset_fn, s3_gui_dat, spec_kw in hud_specs:
+    for nation, base_slot, guiset_fn, s3_gui_dat in hud_specs:
+        bldg_nat = "roman" if nation == "s3roman" else nation
         b = open(f"{S4_UNP}/Menu/{guiset_fn}", "rb").read()
         ndlg = struct.unpack_from("<I", b, 4)[0]
         offs = struct.unpack_from(f"<{ndlg}I", b, 16)
@@ -1195,14 +1635,6 @@ def patch_lobby_and_huds(only_nations=None):
                 if not txt:
                     continue
 
-                # Specialist L1/L2/L3 icons -> our bespoke custom icons!
-                if spec_kw and spec_kw in txt:
-                    tier = 3 if "3" in txt else (2 if "2" in txt else 1)
-                    for pid in (pic, pic2):
-                        if 0 < pid < len(gil_orig) and pid not in replaced:
-                            replaced[pid] = f"REPLACE_RAW {pid} {RAW_SPEC}/icon_{nation}_spec{tier}.raw\n"
-                    continue
-
                 # Building buttons (dialogs 9..13 in S4!) -> S3 building icons!
                 if 9 <= di <= 13:
                     for kw, s3_idx in S3_GUI_BLDG[nation].items():
@@ -1213,9 +1645,62 @@ def patch_lobby_and_huds(only_nations=None):
                                     if s3_idx == "RAW_EGYPT_HUNTER":
                                         icon_p = generate_egypt_hunter_raws(icon_wh=(w, h))
                                         replaced[pid] = f"REPLACE_RAW {pid} {icon_p}\n"
+                                    elif s3_idx in ("RAW_STONEMINE", "RAW_SULFURMINE", "RAW_AMMOMAKER"):
+                                        kind = s3_idx[4:].lower()
+                                        icon_p = generate_s4_only_building_raws(bldg_nat, kind, icon_wh=(w, h))
+                                        replaced[pid] = f"REPLACE_RAW {pid} {icon_p}\n"
                                     else:
                                         replaced[pid] = f"REPLACE_S3 {pid} {s3_gui_dat} {s3_idx} {w} {h}\n"
                             break
+                    continue
+
+                # S4-only unit portrait buttons (30x47: guard w>=24, h>=36 so 6x41 bars & 32x32 goods stay intact!)
+                for kw, tslot, tjil, tstyle in S4_HUD_UNIT_TPL[nation]:
+                    if kw in txt:
+                        for pid in (pic, pic2):
+                            if 0 < pid < len(gil_orig) and pid not in replaced:
+                                w, h = struct.unpack_from("<HH", g_orig, gil_orig[pid])
+                                if w >= 24 and h >= 36:
+                                    if tstyle == "RAW_AMZ_ALCHEMIST":
+                                        # Render authentic S3 Amazon Alchemist (Siedler3_41 w_seqs[67]) into (w, h)
+                                        d41 = s3_dat.S3Dat(f"{S3_GFX}/Siedler3_41.f8007e01f.dat")
+                                        nt41 = d41.num_sequences("torso")
+                                        t41_off = d41.num_sequences("body") - nt41
+                                        w41 = [i for i in range(t41_off, d41.num_sequences("body"))
+                                               if d41.sequence_frame_count("body", i) in (72, 78)]
+                                        bseq = w41[tjil]
+                                        tseq = bseq - t41_off
+                                        fc41 = d41.sequence_frame_count("body", bseq)
+                                        fr41 = s3_walk_frame(fc41, (2 + 4) % 6, 0)
+                                        bf = d41.decode_frame("body", bseq, fr41)
+                                        tf = d41.decode_frame("torso", tseq, fr41)
+                                        frames = [x for x in (bf, tf) if x is not None]
+                                        mx0 = min(x.ox for x in frames); my0 = min(x.oy for x in frames)
+                                        mx1 = max(x.ox + x.w for x in frames); my1 = max(x.oy + x.h for x in frames)
+                                        cw, ch = mx1 - mx0, my1 - my0
+                                        cpx = bytearray(cw * ch * 4)
+                                        for fobj, is_t in ((bf, False), (tf, True)):
+                                            if not fobj: continue
+                                            fx0, fy0 = fobj.ox - mx0, fobj.oy - my0
+                                            for yy in range(fobj.h):
+                                                for xx in range(fobj.w):
+                                                    v = fobj.pixels[yy * fobj.w + xx]
+                                                    if v is None: continue
+                                                    rr, gg, bb = s3_dat.rgb565_to_rgb888(v)
+                                                    if is_t:
+                                                        t = ((rr * 3 + gg * 6 + bb) / 10.0) / 255.0
+                                                        k = 0.22 + min(1.0, t * 1.1) * 0.78
+                                                        rr, gg, bb = int(228 * k), int(48 * k), int(36 * k)
+                                                    di = ((fy0 + yy) * cw + (fx0 + xx)) * 4
+                                                    cpx[di] = 2; cpx[di + 1] = rr; cpx[di + 2] = gg; cpx[di + 3] = bb
+                                        icon_p = _crop_raw_icon(cw, ch, cpx, w, h, f"{RAW_SPEC}/icon_amazon_alchemist_{w}x{h}.raw")
+                                        replaced[pid] = f"REPLACE_RAW {pid} {icon_p}\n"
+                                    else:
+                                        replaced[pid] = (
+                                            f"REPLACE_S4_TPL {pid} {s4_gfx_path(f'{tslot}.gfx')} "
+                                            f"{s4_idx_prefix(tslot)} {tjil} 2 0 {tstyle} {w} {h}\n"
+                                        )
+                        break
 
         mf_p = f"{SCRATCH}/patch_hud_{nation}.mf"
         with open(mf_p, "w") as f:
@@ -1697,12 +2182,12 @@ def main():
     if run_all or "--buildings" in only or "--s3roman" in only:
         if "--s3roman" not in only:
             print("\n=== [1/5] Compiling S3 Buildings (15, 16, 17, bldg_s3roman) ===")
-            compile_buildings(15, f"{S3_GFX}/Siedler3_23.f8007e01f.dat", EGYPT_BLDG_MAP, 15000)
-            compile_buildings(16, f"{S3_GFX}/Siedler3_33.f8007e01f.dat", ASIAN_BLDG_MAP, 16000)
-            compile_buildings(17, f"{S3_GFX}/Siedler3_43.f8007e01f.dat", AMAZON_BLDG_MAP, 17000)
+            compile_buildings(15, "egypt", f"{S3_GFX}/Siedler3_23.f8007e01f.dat", EGYPT_BLDG_MAP, 15000)
+            compile_buildings(16, "asian", f"{S3_GFX}/Siedler3_33.f8007e01f.dat", ASIAN_BLDG_MAP, 16000)
+            compile_buildings(17, "amazon", f"{S3_GFX}/Siedler3_43.f8007e01f.dat", AMAZON_BLDG_MAP, 17000)
         else:
             print("\n=== Compiling S3 Roman Buildings (bldg_s3roman) ===")
-        compile_buildings(10, f"{S3_GFX}/Siedler3_13.f8007e01f.dat", ROMAN_BLDG_MAP, 18000,
+        compile_buildings(10, "roman", f"{S3_GFX}/Siedler3_13.f8007e01f.dat", ROMAN_BLDG_MAP, 18000,
                           out_name="bldg_s3roman", ref_slot=10)
 
     if run_all or "--settlers" in only or "--s3roman" in only:

@@ -145,13 +145,6 @@ typedef struct {
 
 static void sprite_free(Sprite *s) { free(s->px); s->px = NULL; s->w = s->h = 0; }
 
-static int s3_seq_frames(S3Archive *a, uint32_t sec_off, uint16_t sec_cnt, int seq) {
-    if (!a || seq < 0 || seq >= sec_cnt) return 0;
-    uint32_t off = rd32(a->data + sec_off + 8 + (size_t)seq * 4);
-    if (off + 8 > a->len) return 0;
-    return a->data[off + 7];
-}
-
 static int s3_decode_layer(S3Archive *a, int kind, int seq, int fr,
                            int *out_w, int *out_h, int *out_ox, int *out_oy, Pix **out_px) {
     /* kind: 0=body, 1=torso, 2=shadow, 3=gui */
@@ -290,6 +283,232 @@ static int load_raw_sprite(const char *path, Sprite *out) {
     memcpy(px, d + 16, (size_t)w * h * 4);
     free(d);
     out->w = w; out->h = h; out->ox = ox; out->oy = oy; out->px = px;
+    return 1;
+}
+
+/* ---------------- Native S4 settler template loader + S3 nation restyler ---------------- */
+typedef struct {
+    char key[512];
+    uint8_t *gfx, *p46;
+    uint32_t *jil, *dil, *gil, *pi4;
+    size_t gfx_len, p46_len;
+    int n_jil, n_dil, n_gil, n_pi4;
+} S4TemplateSet;
+
+#define MAX_S4_SETS 8
+static S4TemplateSet g_s4_sets[MAX_S4_SETS];
+static int g_num_s4_sets = 0;
+
+static uint32_t *load_u32_table(const char *path, int *out_n) {
+    size_t len = 0;
+    uint8_t *d = read_whole_file(path, &len);
+    if (!d || len < 20) { free(d); *out_n = 0; return NULL; }
+    int n = (int)((len - 20) / 4);
+    uint32_t *t = (uint32_t *)malloc((size_t)n * sizeof(uint32_t));
+    for (int i = 0; i < n; i++) t[i] = rd32(d + 20 + (size_t)i * 4);
+    free(d);
+    *out_n = n;
+    return t;
+}
+
+static S4TemplateSet *get_s4_set(const char *gfx_path, const char *idx_pref) {
+    for (int i = 0; i < g_num_s4_sets; i++)
+        if (strcmp(g_s4_sets[i].key, gfx_path) == 0) return &g_s4_sets[i];
+    if (g_num_s4_sets >= MAX_S4_SETS) return NULL;
+    S4TemplateSet *s = &g_s4_sets[g_num_s4_sets];
+    memset(s, 0, sizeof(*s));
+    strncpy(s->key, gfx_path, sizeof(s->key) - 1);
+    s->gfx = read_whole_file(gfx_path, &s->gfx_len);
+    char pbuf[600];
+    snprintf(pbuf, sizeof(pbuf), "%s.p46", idx_pref); s->p46 = read_whole_file(pbuf, &s->p46_len);
+    snprintf(pbuf, sizeof(pbuf), "%s.jil", idx_pref); s->jil = load_u32_table(pbuf, &s->n_jil);
+    snprintf(pbuf, sizeof(pbuf), "%s.dil", idx_pref); s->dil = load_u32_table(pbuf, &s->n_dil);
+    snprintf(pbuf, sizeof(pbuf), "%s.gil", idx_pref); s->gil = load_u32_table(pbuf, &s->n_gil);
+    snprintf(pbuf, sizeof(pbuf), "%s.pi4", idx_pref); s->pi4 = load_u32_table(pbuf, &s->n_pi4);
+    if (!s->gfx || !s->p46 || !s->jil || !s->dil || !s->gil || !s->pi4) return NULL;
+    g_num_s4_sets++;
+    return s;
+}
+
+static inline uint8_t cl8(double v) {
+    int iv = (int)llround(v);
+    return (uint8_t)(iv < 0 ? 0 : (iv > 255 ? 255 : iv));
+}
+
+static void s4_restyle_sprite(Sprite *sp, const char *style) {
+    if (!style || !style[0] || strcmp(style, "none") == 0) return;
+    int W = sp->w, H = sp->h, ox = sp->ox, oy = sp->oy;
+    int ymin = H, ymax = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if (sp->px[(size_t)y * W + x].tag >= 2) {
+                if (y < ymin) ymin = y;
+                if (y > ymax) ymax = y;
+            }
+    if (ymin > ymax) return;
+
+    int is_roman  = (strncmp(style, "roman", 5) == 0);
+    int is_egypt  = (strncmp(style, "egypt", 5) == 0);
+    int is_asian  = (strncmp(style, "asian", 5) == 0);
+    int is_amazon = (strncmp(style, "amazon", 6) == 0);
+
+    for (int y = 0; y < H; y++) {
+        int yrel = y + oy; /* relative to feet anchor (0,0): head is at yrel <= -27 */
+        for (int x = 0; x < W; x++) {
+            Pix *p = &sp->px[(size_t)y * W + x];
+            if (p->tag != 2) continue;
+            int xrel = x + ox;
+            int r = p->r, g = p->g, b = p->b;
+            int lum = (r * 3 + g * 6 + b) / 10;
+            int drg = abs(r - g), dgb = abs(g - b), drb = abs(r - b);
+            int is_steel = (drg < 18 && dgb < 18 && drb < 18 && lum > 105);
+            int is_skin = (r > 105 && g > 58 && b > 32 && r > g + 10 && g > b + 3 && (r - b) < 118);
+            int is_bgw = (strncmp(style, "amazon_bgw", 10) == 0);
+            int in_head = (yrel <= -27 && yrel >= -45 && abs(xrel) <= 14 && !is_steel);
+            int in_plume = (is_bgw && yrel < -39 && abs(xrel) <= 14);
+
+            if (is_roman) {
+                r = cl8(r * 1.05); g = cl8(g * 0.98); b = cl8(b * 0.90);
+                if (strcmp(style, "roman_med2") == 0 && in_head && !is_skin && lum > 85) {
+                    r = cl8(lum * 1.06 + 15); g = cl8(lum * 1.08 + 15); b = cl8(lum * 1.12 + 18);
+                } else if (strcmp(style, "roman_med3") == 0 && in_head && !is_skin && lum > 75) {
+                    r = cl8(lum * 1.25 + 35); g = cl8(lum * 1.02 + 20); b = cl8(lum * 0.28 + 5);
+                }
+            } else if (is_egypt) {
+                if (is_skin) {
+                    r = cl8(r * 0.96); g = cl8(g * 0.80); b = cl8(b * 0.62);
+                } else if (in_head) {
+                    if (strcmp(style, "egypt_med3") == 0) {
+                        if ((y % 3) == 0) { r = cl8(lum*0.25+20); g = cl8(lum*0.45+35); b = cl8(lum*0.95+80); }
+                        else { r = cl8(lum*1.25+55); g = cl8(lum*1.02+35); b = cl8(lum*0.25+10); }
+                    } else if (strcmp(style, "egypt_med2") == 0 || strcmp(style, "egypt_sa") == 0) {
+                        if ((y % 2) == 0) { r = cl8(lum*0.25+25); g = cl8(lum*0.48+40); b = cl8(lum*0.98+85); }
+                        else { r = cl8(lum*1.05+75); g = cl8(lum*1.00+65); b = cl8(lum*0.85+50); }
+                    } else {
+                        if (yrel == -41 || yrel == -40) { r = cl8(lum*0.25+25); g = cl8(lum*0.45+40); b = cl8(lum*0.95+85); }
+                        else { r = cl8(lum*0.85+95); g = cl8(lum*0.83+90); b = cl8(lum*0.78+82); }
+                    }
+                } else {
+                    r = cl8(r * 1.06); g = cl8(g * 0.97); b = cl8(b * 0.84);
+                }
+            } else if (is_asian) {
+                if (is_skin) {
+                    r = cl8(r * 1.02); g = cl8(g * 0.94); b = cl8(b * 0.72);
+                } else if (in_head) {
+                    if (strcmp(style, "asian_sa") == 0) {
+                        r = cl8(lum*0.38+10); g = cl8(lum*0.40+12); b = cl8(lum*0.46+16);
+                    } else if (strcmp(style, "asian_ga") == 0) {
+                        r = cl8(lum*0.42+8); g = cl8(lum*0.38+8); b = cl8(lum*0.36+8); /* dark Asian hair */
+                    } else if (strcmp(style, "asian_bcl2") == 0) {
+                        if (yrel > -36) { r = cl8(lum*1.2+40); g = cl8(lum*0.95+25); b = cl8(lum*0.3+10); }
+                        else { r = cl8(lum*0.55+25); g = cl8(lum*0.58+28); b = cl8(lum*0.66+35); }
+                    } else if (strcmp(style, "asian_bcl3") == 0) {
+                        if (((x + y) % 4) == 0 || yrel <= -43) { r = cl8(lum*1.25+55); g = cl8(lum*1.00+30); b = cl8(lum*0.22+8); }
+                        else { r = cl8(lum*1.05+45); g = cl8(lum*0.25+10); b = cl8(lum*0.22+10); }
+                    } else {
+                        /* Iconic golden bamboo straw hat */
+                        r = cl8(lum*1.15+65); g = cl8(lum*0.92+40); b = cl8(lum*0.35+12);
+                    }
+                } else {
+                    r = cl8(r * 1.04); g = cl8(g * 0.96); b = cl8(b * 0.82);
+                }
+            } else if (is_amazon) {
+                if (is_skin) {
+                    if (is_bgw && yrel >= -26 && yrel <= -18 && abs(xrel) <= 7) {
+                        /* Subtle silver-bronze Amazon breastplate strap over bare Mayan chest */
+                        r = cl8(lum * 0.92 + 32); g = cl8(lum * 0.88 + 28); b = cl8(lum * 0.86 + 26);
+                    } else {
+                        r = cl8(r * 1.04); g = cl8(g * 0.94); b = cl8(b * 0.84);
+                    }
+                } else if (in_plume) {
+                    if (strcmp(style, "amazon_bgw3") == 0) {
+                        r = cl8(lum*1.25+35); g = cl8(lum*1.05+20); b = cl8(lum*0.25+5);
+                    } else {
+                        r = cl8(lum*0.25+15); g = cl8(lum*1.05+45); b = cl8(lum*0.55+25);
+                    }
+                } else if (in_head) {
+                    if (g > r + 14) {
+                        r = cl8(lum*0.25+15); g = cl8(lum*1.05+45); b = cl8(lum*0.55+25);
+                    } else if (strcmp(style, "amazon_bgw2") == 0) {
+                        r = cl8(lum*1.15+60); g = cl8(lum*0.92+40); b = cl8(lum*0.30+10); /* blonde */
+                    } else {
+                        r = cl8(lum*1.10+50); g = cl8(lum*0.52+18); b = cl8(lum*0.22+8);  /* auburn */
+                    }
+                } else {
+                    r = cl8(r * 1.06); g = cl8(g * 0.96); b = cl8(b * 0.84);
+                }
+            }
+            p->r = (uint8_t)r; p->g = (uint8_t)g; p->b = (uint8_t)b;
+        }
+    }
+}
+
+static int s4_load_template(const char *gfx_path, const char *idx_pref,
+                            int jil_idx, int s4_dir, int fr, const char *style, Sprite *out) {
+    memset(out, 0, sizeof(*out));
+    S4TemplateSet *s = get_s4_set(gfx_path, idx_pref);
+    if (!s || jil_idx < 0 || jil_idx >= s->n_jil || s->jil[jil_idx] < 20) return 0;
+    int d0 = (int)((s->jil[jil_idx] - 20) / 4);
+    if (d0 + s4_dir >= s->n_dil || s->dil[d0 + s4_dir] < 20) return 0;
+    int g0 = (int)((s->dil[d0 + s4_dir] - 20) / 4);
+    int next_g = s->n_gil;
+    for (int k = d0 + s4_dir + 1; k < s->n_dil; k++) {
+        if (s->dil[k] >= 20) { next_g = (int)((s->dil[k] - 20) / 4); break; }
+    }
+    int nf = next_g - g0;
+    if (nf <= 0) return 0;
+    if (fr < 0) fr = 0;
+    uint32_t off = s->gil[g0 + (fr % nf)];
+    if (off + 8 > s->gfx_len) return 0;
+    int w = s->gfx[off], h = s->gfx[off + 1];
+    int lx = (int8_t)s->gfx[off + 2], ly = (int8_t)s->gfx[off + 3];
+    if (w <= 0 || h <= 0) return 0;
+
+    uint32_t poff = (jil_idx < s->n_pi4) ? s->pi4[jil_idx] : 0;
+    if (poff < 20 || poff + 1024 > s->p46_len) return 0;
+    uint8_t b0[192][3], b1_p0[32][3];
+    for (int i = 0; i < 192; i++)
+        rgb565_to_888(rd16(s->p46 + poff + (size_t)i * 2), &b0[i][0], &b0[i][1], &b0[i][2]);
+    for (int i = 0; i < 32; i++)
+        rgb565_to_888(rd16(s->p46 + poff + 512 + (size_t)i * 2), &b1_p0[i][0], &b1_p0[i][1], &b1_p0[i][2]);
+
+    size_t total = (size_t)w * h;
+    Pix *px = (Pix *)calloc(total, sizeof(Pix));
+    size_t pos = off + 8, idx = 0;
+    while (idx < total && pos < s->gfx_len) {
+        uint8_t bv = s->gfx[pos++];
+        if (bv == 0) {
+            if (pos >= s->gfx_len) break;
+            idx += s->gfx[pos++];
+        } else if (bv == 1) {
+            if (pos >= s->gfx_len) break;
+            uint8_t run = s->gfx[pos++];
+            if (run == 0) break;
+            for (int i = 0; i < run && idx < total; i++) px[idx++].tag = 1;
+        } else if (bv < 192) {
+            px[idx].tag = 2;
+            px[idx].r = b0[bv][0]; px[idx].g = b0[bv][1]; px[idx].b = b0[bv][2];
+            idx++;
+        } else if (bv < 224) {
+            /* Global 32-step player color ramp (192..223 -> lum 0..63) */
+            uint8_t lum = (uint8_t)((bv - 192) * 2 + 1);
+            if (lum > 63) lum = 63;
+            px[idx].tag = 3; px[idx].r = px[idx].g = px[idx].b = lum;
+            idx++;
+        } else {
+            uint8_t pr = b1_p0[bv - 224][0], pg = b1_p0[bv - 224][1], pb = b1_p0[bv - 224][2];
+            if (pr > pg + 22 && pr > pb + 22) {
+                uint8_t lum = (uint8_t)(((int)pr * 63) / 230);
+                if (lum > 63) lum = 63;
+                px[idx].tag = 3; px[idx].r = px[idx].g = px[idx].b = lum;
+            } else {
+                px[idx].tag = 2; px[idx].r = pr; px[idx].g = pg; px[idx].b = pb;
+            }
+            idx++;
+        }
+    }
+    out->w = w; out->h = h; out->ox = -lx; out->oy = -ly; out->px = px;
+    s4_restyle_sprite(out, style);
     return 1;
 }
 
@@ -667,8 +886,10 @@ static void put_s4_hdr(Buf *b, uint32_t magic, uint32_t flag) {
  *   ENDSET
  */
 typedef struct {
-    int kind; /* 0=s3, 1=raw */
+    int kind; /* 0=s3, 1=raw, 2=s4_template */
     char path[512];
+    char path2[512];
+    char style[32];
     int bseq, tseq, sseq, fr;
     double scale;
 } FrameSpec;
@@ -739,8 +960,19 @@ static int run_compile_set(FILE *mf) {
                 DirSpec *ds = &jobs[cur_jil].dirs[cur_dir];
                 ds->frames = (FrameSpec *)realloc(ds->frames, (size_t)(ds->nframes + 1) * sizeof(FrameSpec));
                 FrameSpec *fs = &ds->frames[ds->nframes++];
+                memset(fs, 0, sizeof(*fs));
                 fs->kind = 1;
                 sscanf(line + 10, "%511s %lf", fs->path, &fs->scale);
+            }
+        } else if (strncmp(line, "FRAME_S4 ", 9) == 0) {
+            if (cur_jil >= 0 && cur_dir >= 0) {
+                DirSpec *ds = &jobs[cur_jil].dirs[cur_dir];
+                ds->frames = (FrameSpec *)realloc(ds->frames, (size_t)(ds->nframes + 1) * sizeof(FrameSpec));
+                FrameSpec *fs = &ds->frames[ds->nframes++];
+                memset(fs, 0, sizeof(*fs));
+                fs->kind = 2;
+                sscanf(line + 9, "%511s %511s %d %d %d %lf %31s",
+                       fs->path, fs->path2, &fs->bseq, &fs->tseq, &fs->fr, &fs->scale, fs->style);
             }
         } else if (strncmp(line, "ENDSET", 6) == 0) {
             break;
@@ -808,9 +1040,13 @@ static int run_compile_set(FILE *mf) {
             for (int f = 0; f < ds->nframes; f++) {
                 FrameSpec *fs = &ds->frames[f];
                 Sprite raw = {0};
-                int ok = (fs->kind == 0)
-                    ? s3_load_composite(fs->path, fs->bseq, fs->tseq, fs->sseq, fs->fr, 0, &raw)
-                    : load_raw_sprite(fs->path, &raw);
+                int ok = 0;
+                if (fs->kind == 0)
+                    ok = s3_load_composite(fs->path, fs->bseq, fs->tseq, fs->sseq, fs->fr, 0, &raw);
+                else if (fs->kind == 1)
+                    ok = load_raw_sprite(fs->path, &raw);
+                else if (fs->kind == 2)
+                    ok = s4_load_template(fs->path, fs->path2, fs->bseq, fs->tseq, fs->fr, fs->style, &raw);
                 if (!ok) {
                     /* tiny 4x4 fallback */
                     raw.w = 4; raw.h = 4; raw.ox = -2; raw.oy = -2;
@@ -962,6 +1198,57 @@ static int run_patch_gui(FILE *mf) {
             }
             Sprite scaled = sprite_scale(&raw, sc, 512);
             sprite_free(&raw);
+            if (tw > 0 && th > 0) {
+                sp.w = tw; sp.h = th; sp.ox = 0; sp.oy = 0;
+                sp.px = (Pix *)calloc((size_t)tw * th, sizeof(Pix));
+                int dx0 = (tw - scaled.w) / 2, dy0 = (th - scaled.h) / 2;
+                for (int y = 0; y < scaled.h; y++)
+                    for (int x = 0; x < scaled.w; x++)
+                        if (dx0 + x >= 0 && dx0 + x < tw && dy0 + y >= 0 && dy0 + y < th)
+                            sp.px[(size_t)(dy0 + y) * tw + dx0 + x] = scaled.px[(size_t)y * scaled.w + x];
+                sprite_free(&scaled);
+            } else {
+                sp = scaled; sp.ox = 0; sp.oy = 0;
+            }
+        } else if (strncmp(line, "REPLACE_S4_TPL ", 15) == 0) {
+            char gfx_p[512], idx_p[512], style_s[32]; int jid, sdir, sfr, tw, th;
+            if (sscanf(line + 15, "%d %511s %511s %d %d %d %31s %d %d",
+                       &pic_idx, gfx_p, idx_p, &jid, &sdir, &sfr, style_s, &tw, &th) != 9) continue;
+            Sprite raw = {0};
+            if (!s4_load_template(gfx_p, idx_p, jid, sdir, sfr, style_s, &raw)) continue;
+            /* Bake team-color red (player 0) and strip ground shadow, crop tightly, and center into tw x th */
+            int x0 = raw.w, y0 = raw.h, x1 = 0, y1 = 0;
+            for (int y = 0; y < raw.h; y++) {
+                for (int x = 0; x < raw.w; x++) {
+                    Pix *p = &raw.px[(size_t)y * raw.w + x];
+                    if (p->tag == 1) { p->tag = 0; continue; }
+                    if (p->tag == 3) {
+                        double t = (double)p->r / 63.0;
+                        double m = (t <= 0.72) ? (0.16 + (t / 0.72) * 0.84) : 1.0;
+                        p->tag = 2;
+                        p->r = cl8(228.0 * m + (t > 0.72 ? (250.0 - 228.0) * (t - 0.72) / 0.28 * 0.55 : 0.0));
+                        p->g = cl8( 48.0 * m + (t > 0.72 ? (250.0 -  48.0) * (t - 0.72) / 0.28 * 0.55 : 0.0));
+                        p->b = cl8( 36.0 * m + (t > 0.72 ? (250.0 -  36.0) * (t - 0.72) / 0.28 * 0.55 : 0.0));
+                    }
+                    if (p->tag == 2) {
+                        if (x < x0) x0 = x; if (y < y0) y0 = y;
+                        if (x + 1 > x1) x1 = x + 1; if (y + 1 > y1) y1 = y + 1;
+                    }
+                }
+            }
+            if (x0 >= x1 || y0 >= y1) { sprite_free(&raw); continue; }
+            Sprite crop = { x1 - x0, y1 - y0, 0, 0, NULL };
+            crop.px = (Pix *)calloc((size_t)crop.w * crop.h, sizeof(Pix));
+            for (int y = 0; y < crop.h; y++)
+                memcpy(crop.px + (size_t)y * crop.w, raw.px + (size_t)(y0 + y) * raw.w + x0, (size_t)crop.w * sizeof(Pix));
+            sprite_free(&raw);
+            double sc = 1.0;
+            if (tw > 0 && th > 0) {
+                double sx = (double)(tw - 2) / (double)crop.w, sy = (double)(th - 2) / (double)crop.h;
+                sc = sx < sy ? sx : sy;
+            }
+            Sprite scaled = sprite_scale(&crop, sc, 512);
+            sprite_free(&crop);
             if (tw > 0 && th > 0) {
                 sp.w = tw; sp.h = th; sp.ox = 0; sp.oy = 0;
                 sp.px = (Pix *)calloc((size_t)tw * th, sizeof(Pix));
