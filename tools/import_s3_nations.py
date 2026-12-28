@@ -439,6 +439,40 @@ CARRIER_IDLE_BASE = {
 }
 
 
+# S3 dat21 shadow section layout:
+# The first (nb - nt = 13) body sequences have no torso/shadow; worker bodies b in
+# [t21_off .. split-1] pair with shadow[b - t21_off], followed by 13 dummy 1-frame
+# shadows, after which b >= split pairs with shadow[b].
+DAT21_SHADOW_SPLIT = {
+    "roman":  172,
+    "egypt":  176,
+    "asian":  194,
+    "amazon": 179,
+}
+
+# Authentic S3 specialist/core-worker action animations in Siedler3_{11,21,31,41}:
+#   geo_walk (6-dir 72/78f), geo_work (16f hammering sign), geo_search (31f tapping ground),
+#   pio_walk (6-dir 72/78f), pio_work (12f claiming border),
+#   thf_walk (6-dir 72/78f sneaking), thf_good (6-dir 72/78f), thf_steal_base (6x per-dir),
+#   pri_walk (6-dir 72f), pri_cast_base (6x per-dir 12f golden spell cast),
+#   dig_walk (6-dir 72/78f), dig_work_base (6x per-dir 12f shoveling),
+#   bld_walk (6-dir 72/78f), bld_work_base (6x per-dir 12f hammering)
+DAT21_ACTIONS = {
+    "roman":  dict(geo_walk=37, geo_work=38, geo_search=39, pio_walk=204, pio_work=205,
+                   thf_walk=231, thf_good=232, thf_steal=233, pri_walk=188, pri_cast=189,
+                   dig_walk=13, dig_work=206, bld_walk=21, bld_work=218),
+    "egypt":  dict(geo_walk=37, geo_work=38, geo_search=39, pio_walk=192, pio_work=193,
+                   thf_walk=219, thf_good=220, thf_steal=221, pri_walk=176, pri_cast=177,
+                   dig_walk=13, dig_work=194, bld_walk=21, bld_work=206),
+    "asian":  dict(geo_walk=37, geo_work=38, geo_search=39, pio_walk=210, pio_work=211,
+                   thf_walk=237, thf_good=238, thf_steal=239, pri_walk=194, pri_cast=195,
+                   dig_walk=13, dig_work=212, bld_walk=21, bld_work=224),
+    "amazon": dict(geo_walk=37, geo_work=38, geo_search=39, pio_walk=211, pio_work=212,
+                   thf_walk=343, thf_good=344, thf_steal=345, pri_walk=195, pri_cast=196,
+                   dig_walk=13, dig_work=213, bld_walk=21, bld_work=225),
+}
+
+
 def s3_walk_frame(fc, s3_d, fr, out_fr=12):
     """Map (s3_d, fr) into an S3 walk sequence.
     78-frame S3 sequences (all Amazon carriers/soldiers and several workers) store
@@ -480,6 +514,59 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
     # Helper to safely pick a worker sequence by index into w_seqs
     def wseq(idx):
         return w_seqs[idx % len(w_seqs)] if w_seqs else -1
+
+    # Shadow sequence matching dat21 body sequence bseq (accounts for the 13-entry shadow shift)
+    sh_split = DAT21_SHADOW_SPLIT[nation]
+    def d21_sseq(bseq):
+        fb = d21.sequence_frame_count("body", bseq)
+        if bseq >= sh_split and d21.sequence_frame_count("shadow", bseq) == fb:
+            return bseq
+        if bseq >= t21_off and d21.sequence_frame_count("shadow", bseq - t21_off) == fb:
+            return bseq - t21_off
+        if d21.sequence_frame_count("shadow", bseq) == fb:
+            return bseq
+        return -1
+
+    def emit_d21_walk(mf_out, j_idx, bseq):
+        tseq = bseq - t21_off
+        sseq = d21_sseq(bseq)
+        fc = d21.sequence_frame_count("body", bseq)
+        mf_out.write(f"PAL {j_idx}\n")
+        for s4_d in range(6):
+            s3_d = (s4_d + 4) % 6
+            mf_out.write("DIR\n")
+            for fr in range(12):
+                s3_fr = s3_walk_frame(fc, s3_d, fr)
+                mf_out.write(f"FRAME_S3 {dat21_p} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
+        mf_out.write("ENDPAL\n")
+
+    def emit_d21_perdir(mf_out, j_idx, base_bseq):
+        mf_out.write(f"PAL {j_idx}\n")
+        for s4_d in range(6):
+            s3_d = (s4_d + 4) % 6
+            bseq = base_bseq + s3_d
+            tseq = bseq - t21_off
+            sseq = d21_sseq(bseq)
+            fc = d21.sequence_frame_count("body", bseq)
+            mf_out.write("DIR\n")
+            for fr in range(12):
+                s3_fr = min(fc - 1, int(fr * fc / 12))
+                mf_out.write(f"FRAME_S3 {dat21_p} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
+        mf_out.write("ENDPAL\n")
+
+    def emit_d21_1dir(mf_out, j_idx, bseq):
+        tseq = bseq - t21_off
+        sseq = d21_sseq(bseq)
+        fc = d21.sequence_frame_count("body", bseq)
+        mf_out.write(f"PAL {j_idx}\n")
+        for _ in range(6):
+            mf_out.write("DIR\n")
+            for fr in range(12):
+                s3_fr = min(fc - 1, int(fr * fc / 12))
+                mf_out.write(f"FRAME_S3 {dat21_p} {bseq} {tseq} {sseq} {s3_fr} 1.5\n")
+        mf_out.write("ENDPAL\n")
+
+    acts = DAT21_ACTIONS[nation]
 
     # Map profession prefix -> (dat_path, body_seq, torso_seq, shad_seq, is_custom_spec)
     cgoods = CARRIER_GOOD_SEQ[nation]
@@ -532,20 +619,13 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 mf.write("ENDPAL\n")
                 continue
 
-            # 1b. S3 Roman Medic (MEL01..03_): use authentic S3 Roman Priest (Siedler3_11 w_seqs[61/62])
+            # 1b. S3 Roman Medic (MEL01..03_): authentic S3 Roman Priest walk + golden healing spell cast
             if nation == "roman" and re.match(r"^MEL0([123])_", name) and w_seqs:
                 stats["spec"] += 1
-                cand = wseq(62 if ("HEAL" in name or "FIGHT" in name or "WORK" in name) else 61)
-                cand_t = cand - t21_off
-                fc = d21.sequence_frame_count("body", cand)
-                mf.write(f"PAL {j}\n")
-                for s4_d in range(6):
-                    s3_d = (s4_d + 4) % 6
-                    mf.write("DIR\n")
-                    for fr in range(12):
-                        s3_fr = s3_walk_frame(fc, s3_d, fr)
-                        mf.write(f"FRAME_S3 {dat21_p} {cand} {cand_t} {cand} {s3_fr} 1.5\n")
-                mf.write("ENDPAL\n")
+                if "HEAL" in name or "FIGHT" in name or "WORK" in name:
+                    emit_d21_perdir(mf, j, acts["pri_cast"])
+                else:
+                    emit_d21_walk(mf, j, acts["pri_walk"])
                 continue
 
             # 2. Soldiers & Hunter (SML01..03 Swordsman, BML01..03 Bowman, SQL_ Squad Leader = Spearman L3, H_ Hunter = Bowman L1)
@@ -642,45 +722,117 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                 mf.write("ENDPAL\n")
                 continue
 
+            # 4c. Authentic S3 Specialist & Core-Worker walk + action animations (all 4 nations!)
+            if name == "G_WALK":
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["geo_walk"])
+                continue
+            if name == "G_WORK":
+                stats["worker"] += 1
+                emit_d21_1dir(mf, j, acts["geo_work"])
+                continue
+            if name == "G_SEARCH":
+                stats["worker"] += 1
+                emit_d21_1dir(mf, j, acts["geo_search"])
+                continue
+            if name == "P_WALK":
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["pio_walk"])
+                continue
+            if name in ("P_SHOVEL", "P_WORK"):
+                stats["worker"] += 1
+                emit_d21_1dir(mf, j, acts["pio_work"])
+                continue
+            if name == "TH_WALK":
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["thf_walk"])
+                continue
+            if name == "TH_WALK_GOOD":
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["thf_good"])
+                continue
+            if name in ("TH_STEAL", "TH_DROP_GOOD"):
+                stats["worker"] += 1
+                emit_d21_perdir(mf, j, acts["thf_steal"])
+                continue
+            if name in ("PR_WALK", "HE_WALK", "SHM_WALK"):
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["pri_walk"])
+                continue
+            if name in ("PR_CASTSPELL", "PR_DUEL", "HE_CONJURE", "SHM_ENSLAVE"):
+                stats["worker"] += 1
+                emit_d21_perdir(mf, j, acts["pri_cast"])
+                continue
+            if name == "D_WALK":
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["dig_walk"])
+                continue
+            if name == "D_WORK":
+                stats["worker"] += 1
+                emit_d21_perdir(mf, j, acts["dig_work"])
+                continue
+            if name == "B_WALK":
+                stats["worker"] += 1
+                emit_d21_walk(mf, j, acts["bld_walk"])
+                continue
+            if name == "B_WORK":
+                stats["worker"] += 1
+                emit_d21_perdir(mf, j, acts["bld_work"])
+                continue
+
             # 5. Distinct S3 Workers (exact S4 jobpart prefixes, longest-prefix-first!)
+            # Visually verified per-tribe from Siedler3_{11,21,31,41} contact sheets.
             if nation == "roman":
-                # Verified against roman_11_workers.png (67 w_seqs in Siedler3_11)
+                # 67 w_seqs in Siedler3_11
                 worker_idx_map = [
                     ("SME_", 23), ("SYW_", 58), ("SFF_", 55), ("SOM_", 56), ("SW_", 3),
                     ("ST_", 8), ("SA_", 15), ("WC_", 10), ("FG_", 35), ("FA_", 49),
-                    ("FI_", 38), ("MI_", 18), ("MM_", 56), ("BA_", 41), ("BU_", 31),
-                    ("BK_", 55), ("HE_", 61), ("CO_", 18), ("AM_", 15), ("VM_", 58),
-                    ("AF_", 55), ("TM_", 56), ("PR_", 61), ("TH_", 63), ("GA_", 12),
-                    ("LS_", 7), ("TS_", 15), ("DG_", 64), ("MF_", 28), ("SHM_", 61),
-                    ("SS_", 64), ("MCM_", 15),
-                    ("D_", 7), ("B_", 0), ("F_", 12), ("W_", 47), ("M_", 28),
-                    ("S_", 15), ("V_", 55), ("P_", 64), ("G_", 65),
+                    ("FI_", 38), ("MI_", 28), ("MM_", 56), ("BA_", 41), ("BU_", 31),
+                    ("BK_", 55), ("HE_", 61), ("CO_", 59), ("AM_", 15), ("VM_", 58),
+                    ("AF_", 55), ("TM_", 56), ("PR_", 61), ("TH_", 65), ("GA_", 12),
+                    ("LS_", 7), ("TS_", 15), ("DG_", 63), ("MF_", 28), ("SHM_", 61),
+                    ("SS_", 63), ("MCM_", 15),
+                    ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 47), ("M_", 18),
+                    ("S_", 15), ("V_", 55), ("P_", 63), ("G_", 14),
                 ]
-            elif nation == "amazon":
-                # Verified against amz_workers.png (84 w_seqs in siedler3_41)
+            elif nation == "egypt":
+                # 66 w_seqs in Siedler3_21
                 worker_idx_map = [
-                    ("SME_", 25), ("SYW_", 60), ("SFF_", 74), ("SOM_", 75), ("SW_", 1),
-                    ("ST_", 7), ("SA_", 15), ("WC_", 10), ("FG_", 38), ("FA_", 49),
-                    ("FI_", 40), ("MI_", 18), ("MM_", 75), ("BA_", 43), ("BU_", 33),
-                    ("BK_", 74), ("HE_", 63), ("CO_", 18), ("AM_", 67), ("VM_", 60),
-                    ("AF_", 74), ("TM_", 75), ("PR_", 63), ("TH_", 78), ("GA_", 37),
-                    ("LS_", 0), ("TS_", 15), ("DG_", 83), ("MF_", 30), ("SHM_", 63),
-                    ("SS_", 83), ("MCM_", 15),
-                    ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 54), ("M_", 30),
-                    ("S_", 15), ("V_", 74), ("P_", 83), ("G_", 82),
+                    ("SME_", 29), ("SYW_", 1), ("SFF_", 55), ("SOM_", 57), ("SW_", 3),
+                    ("ST_", 8), ("SA_", 15), ("WC_", 10), ("FG_", 36), ("FA_", 48),
+                    ("FI_", 39), ("MI_", 23), ("MM_", 57), ("BA_", 41), ("BU_", 26),
+                    ("BK_", 55), ("HE_", 60), ("CO_", 18), ("AM_", 15), ("VM_", 1),
+                    ("AF_", 55), ("TM_", 57), ("PR_", 60), ("TH_", 64), ("GA_", 12),
+                    ("LS_", 7), ("TS_", 60), ("DG_", 62), ("MF_", 23), ("SHM_", 60),
+                    ("SS_", 62), ("MCM_", 15),
+                    ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 47), ("M_", 18),
+                    ("S_", 15), ("V_", 55), ("P_", 62), ("G_", 14),
+                ]
+            elif nation == "asian":
+                # 73 w_seqs in Siedler3_31
+                worker_idx_map = [
+                    ("SME_", 29), ("SYW_", 1), ("SFF_", 60), ("SOM_", 63), ("SW_", 3),
+                    ("ST_", 8), ("SA_", 15), ("WC_", 10), ("FG_", 35), ("FA_", 48),
+                    ("FI_", 38), ("MI_", 23), ("MM_", 63), ("BA_", 41), ("BU_", 26),
+                    ("BK_", 60), ("HE_", 67), ("CO_", 57), ("AM_", 15), ("VM_", 1),
+                    ("AF_", 60), ("TM_", 63), ("PR_", 67), ("TH_", 71), ("GA_", 12),
+                    ("LS_", 7), ("TS_", 67), ("DG_", 69), ("MF_", 23), ("SHM_", 67),
+                    ("SS_", 69), ("MCM_", 15),
+                    ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 47), ("M_", 18),
+                    ("S_", 15), ("V_", 60), ("P_", 69), ("G_", 14),
                 ]
             else:
-                # Indices into w_seqs verified from egypt_21.png / asian_31.png
+                # 84 w_seqs in siedler3_41 (Amazon)
                 worker_idx_map = [
-                    ("SME_", 47), ("SYW_", 0), ("SFF_", 55), ("SOM_", 56), ("SW_", 0),
-                    ("ST_", 12), ("SA_", 63), ("WC_", 3), ("FG_", 25), ("FA_", 27),
-                    ("FI_", 40), ("MI_", 22), ("MM_", 56), ("BA_", 41), ("BU_", 31),
-                    ("BK_", 55), ("HE_", 60), ("CO_", 47), ("AM_", 44), ("VM_", 16),
-                    ("AF_", 55), ("TM_", 56), ("PR_", 60), ("TH_", 63), ("GA_", 9),
-                    ("LS_", 18), ("TS_", 60), ("DG_", 62), ("MF_", 25), ("SHM_", 60),
-                    ("SS_", 18), ("MCM_", 16),
-                    ("D_", 18), ("B_", 16), ("F_", 9), ("W_", 38), ("M_", 51),
-                    ("S_", 44), ("V_", 55), ("P_", 62), ("G_", 61),
+                    ("SME_", 25), ("SYW_", 60), ("SFF_", 74), ("SOM_", 75), ("SW_", 3),
+                    ("ST_", 8), ("SA_", 15), ("WC_", 10), ("FG_", 37), ("FA_", 49),
+                    ("FI_", 40), ("MI_", 30), ("MM_", 75), ("BA_", 43), ("BU_", 33),
+                    ("BK_", 74), ("HE_", 63), ("CO_", 61), ("AM_", 67), ("VM_", 60),
+                    ("AF_", 74), ("TM_", 75), ("PR_", 63), ("TH_", 82), ("GA_", 12),
+                    ("LS_", 7), ("TS_", 67), ("DG_", 65), ("MF_", 30), ("SHM_", 63),
+                    ("SS_", 65), ("MCM_", 67),
+                    ("D_", 0), ("B_", 4), ("F_", 12), ("W_", 54), ("M_", 18),
+                    ("S_", 15), ("V_", 74), ("P_", 65), ("G_", 14),
                 ]
             use_dat = dat20_p
             bseq = 0; tseq = 0; sseq = 0
@@ -692,7 +844,7 @@ def compile_settlers(slot_id, nation, dat20_p, dat21_p, dat22_p, base_sprite_id,
                     cand_t = cand - t21_off
                     if 0 <= cand_t < nt21 and d21.sequence_frame_count("torso", cand_t) == d21.sequence_frame_count("body", cand):
                         use_dat = dat21_p
-                        bseq = cand; tseq = cand_t; sseq = cand
+                        bseq = cand; tseq = cand_t; sseq = d21_sseq(cand)
                         fc = d21.sequence_frame_count("body", cand)
                         matched_worker = True
                     break
