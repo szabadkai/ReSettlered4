@@ -136,7 +136,11 @@
 #define FN_SAVE_SETTINGS 0x4bf870u       /* writes Config\GameSettings.cfg, no arguments */
 /* IGuiEngine::OpenDialog, stdcall (this, dialog, callback); GUI_SET is GuiEngine's current set */
 #define FN_GUI_OPEN_DIALOG 188039f0
+#define FN_GUI_MOVE_DIALOG 188036b0
 #define GUI_SET 0x18811b08u
+#define MSG_BOX_TYPE 1u
+#define MSG_BOX_X 209
+#define MSG_BOX_H 98
 /* IGfxEngine::EnableCameraWindow (this, on, x, y, width, height), stdcall: the side panel's small
  * view, which the game asks for at 16,818 174x190 (0x55f6a7); GfxEngine takes only views below
  * CAMERA_MAX_W (210) by CAMERA_MAX_H (256) */

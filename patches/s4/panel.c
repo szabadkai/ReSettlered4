@@ -532,6 +532,37 @@ static bool gui_at(int x, int y)
     return false;
 }
 
+/* Where the lowest open box of the side panel ends in GUI lines */
+static int panel_bottom(int h)
+{
+    if (scrolling && h < PANEL_LAST_BOX_END)
+        return PANEL_LAST_BOX_END;
+    if (patch_on(P_WHOLE_PANEL))
+        return h >= PANEL_LAST_BOX_END ? PANEL_LAST_BOX_END
+             : h >= PANEL_FIRST_BOX_END ? PANEL_FIRST_BOX_END : PANEL_SHORT_HEIGHT;
+    return h > PANEL_FIRST_BOX_END ? PANEL_LAST_BOX_END
+         : h > PANEL_SHORT_HEIGHT ? PANEL_FIRST_BOX_END : PANEL_SHORT_HEIGHT;
+}
+
+/* When the map runs under the side panel and the panel ends above the message area,
+ * tuck the message envelope and expanded message window into the bottom-left corner
+ * (x = 0) instead of floating 209 lines from the left edge over empty map. */
+MOD_REPLACE(FN_GUI_MOVE_DIALOG)
+{
+    if (RD(MAP_HANDLER) && patch_on(P_MAP_UNDER_PANEL) && (int)ARG(2) == MSG_BOX_X) {
+        uint32_t dlg = ARG(1), set = RD(GUI_SET);
+        if (set && dlg < RD(set + SET_DIALOGS)) {
+            uint32_t at = RD(set + SET_OFFSETS + 4 * dlg), size = RD(set + SET_SIZE);
+            if (at + DIALOG_HEAD <= size && RW(set + at) == MSG_BOX_TYPE) {
+                int h = gui_lines();
+                if (h >= panel_bottom(h) + MSG_BOX_H)
+                    WD(ESP + 0xc, 0u);
+            }
+        }
+    }
+    MOD_ORIGINAL(FN_GUI_MOVE_DIALOG);
+}
+
 static void init(void) { video_gui_test(gui_at); }
 
 MOD("whole_panel", init);
